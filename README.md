@@ -1,6 +1,6 @@
 # PonWrt Actions Assembly
 
-本仓库是一个**超精简 GitHub Actions 组装仓库**（仅 12 个受控文件，不包含 OpenWrt / ImmortalWrt 源码树，也不再维护多余的 `package/` 打包目录）。构建时动态浅克隆上游 [`pbs05/ponwrt`](https://github.com/pbs05/ponwrt) 并锁定 [`pbs05/openwrt-pon-drivers`](https://github.com/pbs05/openwrt-pon-drivers) 提交，叠加本仓库的配置片段、根文件系统覆盖层（并动态拉取上游 `apk` 公钥）与幂等驱动/LuCI 修补脚本，自动编译 `airoha/an7581` 与 `airoha/an7583` 固件。
+本仓库是一个**超精简 GitHub Actions 组装仓库**（仅 13 个受控文件，不包含 OpenWrt / ImmortalWrt 源码树，也不再维护多余的 `package/` 打包目录）。构建时动态浅克隆上游 [`pbs05/ponwrt`](https://github.com/pbs05/ponwrt) 并锁定 [`pbs05/openwrt-pon-drivers`](https://github.com/pbs05/openwrt-pon-drivers) 提交，叠加本仓库的配置片段、根文件系统覆盖层（并动态拉取上游 `apk` 公钥）与幂等驱动/LuCI 修补脚本，自动编译 `airoha/an7581` 与 `airoha/an7583` 固件。
 
 ## 仓库结构
 
@@ -11,6 +11,7 @@
 - `configs/state.json`：统一追踪 `ponwrt` 与 `pon_drivers` 当前锁定版本的状态文件。
 - `files/`：根文件系统覆盖层：
   - `files/etc/apk/repositories.d/customfeeds.list`：预置 `daeuniverse` 与 `vantage` 用户态 `apk` 软件源（对应签名公钥在构建期分别从 `openwrt.daeuniverse.org` 与 `anothadev.github.io/luci-theme-vantage` 动态拉取并验签）。
+  - `files/etc/honk/config.dae`：预置 `honk` 全局/DNS/分流规则与分组模板（不含节点，构建期设权 `0600`）。
   - `files/etc/uci-defaults/99-network-defaults`：首次启动保守网络默认配置脚本（`0755`）。
 - `scripts/patch-airoha-xpon.py`、`scripts/patch-luci-upnp.py`：构建期幂等修补脚本。
 - `tests/test_patch_airoha_xpon.py`：补丁脚本单元测试（本地运行 `python3 -m unittest discover -s tests -v`）。
