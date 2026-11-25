@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate scripts, configs, keys, and workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate UCI defaults script
+        run: |
+          set -euo pipefail
+          test -x files/etc/uci-defaults/99-network-defaults
+          sh -n files/etc/uci-defaults/99-network-defaults
+
+      - name: Validate JSON config files
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(configs/*.json)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No JSON files found under configs/" >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            python3 -m json.tool "$f" > /dev/null
+            echo "OK JSON: $f"
+          done
+
+      - name: Validate workflow YAML and github-script JS
+        run: |
+          set -euo pipefail
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+          python3 - <<'PY'
+          import glob
+          import os
+          import subprocess
+          import tempfile
+          import yaml
+
+          workflows = sorted(glob.glob(".github/workflows/*.yml"))
+          if not workflows:
+              raise SystemExit("No workflow files found under .github/workflows/")
+
+          script_count = 0
+          for wf in workflows:
+              with open(wf, encoding="utf-8") as fh:
+                  doc = yaml.safe_load(fh)
+              if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), dict):
+                  raise SystemExit(f"Invalid workflow structure in {wf}")
+              print(f"OK YAML: {wf}")
+
+              for job_id, job in doc["jobs"].items():
+                  if not isinstance(job, dict):
+                      continue
+                  for idx, step in enumerate(job.get("steps") or []):
+                      if not isinstance(step, dict):
+                          continue
+                      uses = str(step.get("uses", ""))
+                      with_cfg = step.get("with") or {}
+                      if uses.startswith("actions/github-script") and "script" in with_cfg:
+                          script_count += 1
+                          wrapped = (
+                              "async function __github_script__(github, context, core, glob, io, exec) {\n"
+                              f"{with_cfg['script']}\n"
+                              "}\n"
+                          )
+                          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                              tf.write(wrapped)
+                              tmp_path = tf.name
+                          try:
+                              subprocess.run(["node", "--check", tmp_path], check=True)
+                              print(f"OK JS: {wf} -> jobs.{job_id}.steps[{idx}]")
+                          finally:
+                              os.unlink(tmp_path)
+
+          if script_count == 0:
+              raise SystemExit("Expected at least one actions/github-script block to validate")
+          PY
+
+      - name: Validate APK signing public keys
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          keys=(files/etc/apk/keys/*.pem)
+          if [ "${#keys[@]}" -eq 0 ]; then
+            echo "No PEM keys found under files/etc/apk/keys/" >&2
+            exit 1
+          fi
+          for f in "${keys[@]}"; do
+            openssl pkey -pubin -in "$f" -noout
+            echo "OK PEM: $f"
+          done
+
+      - name: Verify LF-only line endings
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess
+          import sys
+
+          entries = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          bad = []
+          for raw in entries:
+              if not raw:
+                  continue
+              path = raw.decode("utf-8")
+              with open(path, "rb") as fh:
+                  data = fh.read()
+              if b"\0" in data:
+                  continue
+              if b"\r" in data:
+                  bad.append(path)
+          if bad:
+              print("Tracked text files contain CR/CRLF:", ", ".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print("OK LF: all tracked text files use LF line endings")
+          PY

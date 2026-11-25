@@ -1,0 +1,226 @@
+name: Sync upstream and honk
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-state
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream pins and honk release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Poll pbs05/ponwrt, pbs05/openwrt-pon-drivers, and daeuniverse/honk
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const workflowId = 'release-fork.yml';
+            const stateFile = 'configs/state.json';
+
+            const { data: repoMeta } = await github.rest.repos.get({ owner, repo });
+            const branch = repoMeta.default_branch;
+
+            async function latestHonkRelease() {
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                owner: 'daeuniverse', repo: 'honk', per_page: 100
+              });
+              const release = releases
+                .filter((item) => !item.draft && /^v?\d+\.\d+\.\d+/.test(item.tag_name))
+                .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
+              if (!release) {
+                throw new Error('No versioned release found for daeuniverse/honk');
+              }
+
+              const { data: ref } = await github.rest.git.getRef({
+                owner: 'daeuniverse', repo: 'honk', ref: `tags/${release.tag_name}`
+              });
+              let object = ref.object;
+              while (object.type === 'tag') {
+                const { data: tagObj } = await github.rest.git.getTag({
+                  owner: 'daeuniverse', repo: 'honk', tag_sha: object.sha
+                });
+                object = tagObj.object;
+              }
+              if (object.type !== 'commit') {
+                throw new Error(`honk release tag ${release.tag_name} does not resolve to a commit`);
+              }
+
+              const version = release.tag_name
+                .replace(/^v/, '')
+                .replace(/-alpha\./, '_alpha')
+                .replace(/-beta\./, '_beta')
+                .replace(/-rc\./, '_rc');
+              return { tag: release.tag_name, version, revision: object.sha };
+            }
+
+            const [{ data: ponwrtBranch }, { data: ponDriversBranch }, honk] = await Promise.all([
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'ponwrt', branch: 'master' }),
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'master' }),
+              latestHonkRelease()
+            ]);
+            const ponwrtSha = ponwrtBranch.commit.sha;
+            const ponDriversSha = ponDriversBranch.commit.sha;
+
+            let currentState = {};
+            let currentFileSha;
+            try {
+              const { data: current } = await github.rest.repos.getContent({
+                owner, repo, path: stateFile, ref: branch
+              });
+              currentFileSha = current.sha;
+              currentState = JSON.parse(Buffer.from(current.content, 'base64').toString('utf8'));
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            const prevPonwrtSha = currentState.ponwrt && currentState.ponwrt.revision;
+            const prevDriversSha = currentState.pon_drivers && currentState.pon_drivers.revision;
+            const prevHonkTag = currentState.honk && currentState.honk.tag;
+            const prevHonkSha = currentState.honk && currentState.honk.revision;
+
+            const ponwrtChanged = prevPonwrtSha !== ponwrtSha;
+            const driversChanged = prevDriversSha !== ponDriversSha;
+            const honkChanged = prevHonkTag !== honk.tag || prevHonkSha !== honk.revision;
+
+            if (!ponwrtChanged && !driversChanged && !honkChanged) {
+              core.info(
+                `Everything unchanged (ponwrt=${ponwrtSha}, pon_drivers=${ponDriversSha}, honk=${honk.tag}@${honk.revision})`
+              );
+              await core.summary
+                .addHeading('Upstream and honk unchanged: no new build')
+                .addRaw(
+                  `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
+                  `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
+                  `- \`daeuniverse/honk\`: \`${honk.tag}\` (\`${honk.revision}\`)\n`
+                )
+                .write();
+              return;
+            }
+
+            const nextState = {
+              ponwrt: { branch: 'master', revision: ponwrtSha },
+              pon_drivers: { branch: 'master', revision: ponDriversSha },
+              honk,
+              updated_at: new Date().toISOString()
+            };
+
+            const changes = [];
+            if (honkChanged) changes.push(`honk ${honk.tag}`);
+            if (ponwrtChanged) changes.push(`ponwrt ${ponwrtSha.slice(0, 8)}`);
+            if (driversChanged) changes.push(`pon-drivers ${ponDriversSha.slice(0, 8)}`);
+            const commitMsg = `sync: update ${changes.join(', ')}`;
+
+            const updateParams = {
+              owner,
+              repo,
+              path: stateFile,
+              branch,
+              message: commitMsg,
+              content: Buffer.from(JSON.stringify(nextState, null, 2) + '\n').toString('base64')
+            };
+            if (currentFileSha) {
+              updateParams.sha = currentFileSha;
+            }
+            const { data: updated } = await github.rest.repos.createOrUpdateFileContents(updateParams);
+            const builtSha = updated.commit.sha;
+            core.info(`Updated ${stateFile} on ${branch} in ${builtSha}`);
+
+            async function tagExists(candidate) {
+              try {
+                await github.rest.git.getRef({ owner, repo, ref: `tags/${candidate}` });
+                return true;
+              } catch (error) {
+                if (error.status === 404) return false;
+                throw error;
+              }
+            }
+
+            async function releaseExists(candidate) {
+              try {
+                await github.rest.repos.getReleaseByTag({ owner, repo, tag: candidate });
+                return true;
+              } catch (error) {
+                if (error.status === 404) return false;
+                throw error;
+              }
+            }
+
+            let tag;
+            if (honkChanged) {
+              tag = `honk-${honk.tag}-${ponwrtSha.slice(0, 8)}`;
+            } else if (ponwrtChanged) {
+              tag = `ponwrt-${ponwrtSha.slice(0, 8)}`;
+            } else {
+              tag = `ponwrt-${ponwrtSha.slice(0, 8)}-drv-${ponDriversSha.slice(0, 8)}`;
+            }
+
+            if (await tagExists(tag) || await releaseExists(tag)) {
+              const drvSuffix = `-drv-${ponDriversSha.slice(0, 8)}`;
+              if (!tag.includes(drvSuffix)) {
+                tag = `${tag}${drvSuffix}`;
+              }
+              if (await tagExists(tag) || await releaseExists(tag)) {
+                tag = `${tag}-${builtSha.slice(0, 8)}`;
+              }
+            }
+
+            if (await releaseExists(tag)) {
+              core.info(`Release already exists for ${tag}; not dispatching again`);
+              return;
+            }
+
+            const { data: runs } = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: workflowId,
+              event: 'workflow_dispatch',
+              head_sha: builtSha,
+              per_page: 1
+            });
+            if (runs.workflow_runs.length) {
+              const previous = runs.workflow_runs[0];
+              core.info(`A build already exists for ${builtSha}: ${previous.html_url}`);
+              return;
+            }
+
+            await github.rest.git.createRef({
+              owner, repo, ref: `refs/tags/${tag}`, sha: builtSha
+            });
+
+            // Explicit dispatch is required: GITHUB_TOKEN pushes do not trigger push workflows.
+            await github.rest.actions.createWorkflowDispatch({
+              owner,
+              repo,
+              workflow_id: workflowId,
+              ref: tag,
+              inputs: {
+                tag,
+                prerelease: 'false',
+                ponwrt_ref: ponwrtSha,
+                pon_drivers_ref: ponDriversSha,
+                honk_tag: honk.tag
+              }
+            });
+            core.info(`Dispatched ${workflowId} at ${tag} (${builtSha})`);
+            await core.summary
+              .addHeading('State updated; release build dispatched')
+              .addRaw(
+                `- Changes: ${changes.join(', ')}\n` +
+                `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
+                `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
+                `- \`daeuniverse/honk\`: \`${honk.tag}\` (\`${honk.revision}\`)\n` +
+                `- Assembly commit: \`${builtSha}\`\n` +
+                `- Release tag: \`${tag}\`\n\n`
+              )
+              .addLink('Release builds', `https://github.com/${owner}/${repo}/actions/workflows/${workflowId}`)
+              .write();

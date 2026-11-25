@@ -23,6 +23,11 @@ on:
         required: false
         default: ''
         type: string
+      honk_tag:
+        description: 'Optional honk release tag (default: latest versioned release)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -38,50 +43,108 @@ jobs:
     outputs:
       pins: ${{ steps.resolve.outputs.result }}
     steps:
-      - name: Resolve upstream commits and latest releases
+      - name: Pre-check tag/release and resolve upstream commits and releases
         id: resolve
         uses: actions/github-script@v8
         env:
+          RELEASE_TAG: ${{ inputs.tag }}
           PONWRT_REF: ${{ inputs.ponwrt_ref }}
           PON_DRIVERS_REF: ${{ inputs.pon_drivers_ref }}
+          HONK_TAG: ${{ inputs.honk_tag }}
         with:
           script: |
-            async function resolveCommit(owner, repo, ref) {
+            const { owner, repo } = context.repo;
+            const releaseTag = (process.env.RELEASE_TAG || '').trim();
+            if (!releaseTag) {
+              throw new Error('Release tag input must not be empty');
+            }
+
+            // Fail fast before the multi-hour build matrix if the tag points to a
+            // different commit or if a GitHub Release with this tag already exists.
+            try {
+              const { data: existingRef } = await github.rest.git.getRef({
+                owner, repo, ref: `tags/${releaseTag}`
+              });
+              let obj = existingRef.object;
+              while (obj.type === 'tag') {
+                const { data: tagObj } = await github.rest.git.getTag({
+                  owner, repo, tag_sha: obj.sha
+                });
+                obj = tagObj.object;
+              }
+              if (obj.sha !== context.sha) {
+                throw new Error(
+                  `Tag ${releaseTag} already exists at ${obj.sha}, which does not match current commit ${context.sha}`
+                );
+              }
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            try {
+              const { data: existingRelease } = await github.rest.repos.getReleaseByTag({
+                owner, repo, tag: releaseTag
+              });
+              throw new Error(
+                `GitHub Release for tag ${releaseTag} already exists (${existingRelease.html_url})`
+              );
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            async function resolveCommit(repoOwner, repoName, ref) {
               const { data } = await github.rest.repos.getCommit({
-                owner, repo, ref
+                owner: repoOwner, repo: repoName, ref
               });
               return { ref, revision: data.sha };
             }
 
-            async function latest(owner, repo) {
-              const releases = await github.paginate(github.rest.repos.listReleases, {
-                owner, repo, per_page: 100
-              });
-              const release = releases
-                .filter(item => !item.draft && /^v?\d+\.\d+\.\d+/.test(item.tag_name))
-                .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
-              if (!release) throw new Error(`No versioned release for ${owner}/${repo}`);
+            async function resolveTagCommit(repoOwner, repoName, tagName) {
               const { data: ref } = await github.rest.git.getRef({
-                owner, repo, ref: `tags/${release.tag_name}`
+                owner: repoOwner, repo: repoName, ref: `tags/${tagName}`
               });
               let object = ref.object;
               while (object.type === 'tag') {
-                const { data: tag } = await github.rest.git.getTag({
-                  owner, repo, tag_sha: object.sha
+                const { data: tagObj } = await github.rest.git.getTag({
+                  owner: repoOwner, repo: repoName, tag_sha: object.sha
                 });
-                object = tag.object;
+                object = tagObj.object;
               }
-              if (object.type !== 'commit') throw new Error('Release tag is not a commit');
-              return { tag: release.tag_name, revision: object.sha };
+              if (object.type !== 'commit') {
+                throw new Error(`Release tag ${tagName} in ${repoOwner}/${repoName} is not a commit`);
+              }
+              return { tag: tagName, revision: object.sha };
+            }
+
+            async function latest(repoOwner, repoName) {
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                owner: repoOwner, repo: repoName, per_page: 100
+              });
+              const release = releases
+                .filter((item) => !item.draft && /^v?\d+\.\d+\.\d+/.test(item.tag_name))
+                .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
+              if (!release) throw new Error(`No versioned release for ${repoOwner}/${repoName}`);
+              return resolveTagCommit(repoOwner, repoName, release.tag_name);
+            }
+
+            async function resolveHonk(explicitTag) {
+              if (!explicitTag) {
+                return latest('daeuniverse', 'honk');
+              }
+              const { data: release } = await github.rest.repos.getReleaseByTag({
+                owner: 'daeuniverse', repo: 'honk', tag: explicitTag
+              });
+              return resolveTagCommit('daeuniverse', 'honk', release.tag_name);
             }
 
             const ponwrtRef = (process.env.PONWRT_REF || '').trim() || 'master';
             const ponDriversRef = (process.env.PON_DRIVERS_REF || '').trim() || 'master';
+            const explicitHonkTag = (process.env.HONK_TAG || '').trim();
 
             const [ponwrt, ponDrivers, honk, vantage, feed] = await Promise.all([
               resolveCommit('pbs05', 'ponwrt', ponwrtRef),
               resolveCommit('pbs05', 'openwrt-pon-drivers', ponDriversRef),
-              latest('daeuniverse', 'honk'),
+              resolveHonk(explicitHonkTag),
               latest('anothaDev', 'luci-theme-vantage'),
               resolveCommit('daeuniverse', 'openwrt-packages', 'main')
             ]);
@@ -150,12 +213,13 @@ jobs:
             asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
             gettext git g++-multilib gcc-multilib gperf help2man intltool \
-            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
-            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
-            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
-            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
-            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
-            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
+            libbpf-dev libclang-dev libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev lld llvm ninja-build \
+            p7zip-full patch pkgconf python3 python3-docutils python3-pip \
+            python3-ply python3-pyelftools qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs unzip wget xmlto \
+            xxd zlib1g-dev zstd
 
       - name: Clone upstream pbs05/ponwrt at pinned commit
         run: |
@@ -166,14 +230,22 @@ jobs:
           git -C ponwrt checkout --detach FETCH_HEAD
           test "$(git -C ponwrt rev-parse HEAD)" = "$PONWRT_REVISION"
 
-      - name: Overlay assembly files, packages, and config
+      - name: Overlay assembly files and config
         run: |
           set -euo pipefail
           mkdir -p ponwrt/files
           cp -a files/. ponwrt/files/
-          cp -a package/. ponwrt/package/
           cp configs/ponwrt-fork.config ponwrt/configs/ponwrt-fork.config
           test -x ponwrt/files/etc/uci-defaults/99-network-defaults
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: ponwrt/dl
+          key: ponwrt-dl-${{ matrix.target }}-${{ hashFiles('ponwrt/feeds.conf.default', format('ponwrt/configs/{0}.config', matrix.target), 'ponwrt/configs/release.config', 'ponwrt/configs/ponwrt-fork.config') }}
+          restore-keys: |
+            ponwrt-dl-${{ matrix.target }}-
+            ponwrt-dl-
 
       - name: Pin openwrt-pon-drivers feed revision
         run: |
@@ -196,14 +268,6 @@ jobs:
               fh.write(new_text)
           PY
           grep -F "openwrt-pon-drivers.git^$PON_DRIVERS_REVISION" ponwrt/feeds.conf.default
-
-      - name: Cache downloads
-        uses: actions/cache@v4
-        with:
-          path: ponwrt/dl
-          key: ponwrt-dl-${{ matrix.target }}-${{ hashFiles('ponwrt/feeds.conf.default', 'ponwrt/configs/*.config') }}
-          restore-keys: |
-            ponwrt-dl-${{ matrix.target }}-
 
       - name: Add Vantage theme feed
         working-directory: ponwrt
@@ -241,7 +305,6 @@ jobs:
       - name: Prepare honk Rust and eBPF toolchains
         working-directory: ponwrt
         run: |
-          sudo apt-get install -y --no-install-recommends libclang-dev libbpf-dev
           src="$GITHUB_WORKSPACE/ponwrt/feeds/daeuniverse/honk/src"
           stable="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["toolchain"]["channel"])' "$src/rust-toolchain.toml")"
           nightly="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["toolchain"]["channel"])' "$src/crates/honk-ebpf/rust-toolchain.toml")"
@@ -268,6 +331,8 @@ jobs:
             umask 077
             printf '%s\n' "$PONWRT_APK_PRIVATE_KEY" > private-key.pem
             openssl ec -in private-key.pem -pubout -out public-key.pem
+          else
+            echo "::warning::PONWRT_APK_PRIVATE_KEY is not set; OpenWrt will generate an ephemeral signing key for this build."
           fi
 
       - name: Configure ${{ matrix.target }}
@@ -289,12 +354,12 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config
           ! grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config
 
-      - name: Check honk kernel options early
+      - name: Check honk kernel options and signing keys early
         working-directory: ponwrt
         run: |
           set -euo pipefail
-          grep -q '^CONFIG_PACKAGE_daeuniverse-repo=y$' .config
-          grep -q '^CONFIG_PACKAGE_vantage-repo=y$' .config
+          test -r files/etc/apk/keys/daeuniverse.pem && test -s files/etc/apk/keys/daeuniverse.pem
+          test -r files/etc/apk/keys/vantage-signing.pem && test -s files/etc/apk/keys/vantage-signing.pem
           grep -q '^CONFIG_PACKAGE_luci-lib-daeuniverse=y$' .config
           grep -q '^CONFIG_PACKAGE_luci-app-honk=y$' .config
           grep -q '^CONFIG_PACKAGE_luci-i18n-daeuniverse-zh-cn=y$' .config
@@ -316,29 +381,49 @@ jobs:
         working-directory: ponwrt
         run: make download -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
 
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry/cache
+          key: ponwrt-cargo-${{ runner.os }}-${{ hashFiles('ponwrt/feeds/daeuniverse/honk/src/Cargo.lock') || env.HONK_REVISION }}
+          restore-keys: |
+            ponwrt-cargo-${{ runner.os }}-
+
       - name: Build ${{ matrix.target }}
         working-directory: ponwrt
-        run: make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
+        run: |
+          make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}" \
+            || make -j1 V=s HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
 
       - name: Verify theme package
         working-directory: ponwrt
         run: |
           set -euo pipefail
-          manifest="$(ls bin/targets/airoha/${{ matrix.target }}/*.manifest)"
+          shopt -s nullglob
+          manifests=(bin/targets/airoha/${{ matrix.target }}/*.manifest)
+          if [ "${#manifests[@]}" -ne 1 ] || [ ! -f "${manifests[0]}" ]; then
+            echo "Expected exactly 1 manifest for ${{ matrix.target }}, found ${#manifests[@]}" >&2
+            exit 1
+          fi
+          manifest="${manifests[0]}"
           grep -Eq '^luci-app-vantage ' "$manifest"
           grep -Eq '^luci-i18n-vantage-zh-cn ' "$manifest"
           grep -Eq '^luci-theme-vantage ' "$manifest"
           grep -Eq '^luci-i18n-vantage-theme-zh-cn ' "$manifest"
           ! grep -Eq '^luci-theme-argon ' "$manifest"
 
-      - name: Verify honk package and kernel BTF
+      - name: Verify honk package, signing keys, and kernel BTF
         working-directory: ponwrt
         run: |
           set -euo pipefail
-          manifest="$(ls bin/targets/airoha/${{ matrix.target }}/*.manifest)"
+          shopt -s nullglob
+          manifests=(bin/targets/airoha/${{ matrix.target }}/*.manifest)
+          if [ "${#manifests[@]}" -ne 1 ] || [ ! -f "${manifests[0]}" ]; then
+            echo "Expected exactly 1 manifest for ${{ matrix.target }}, found ${#manifests[@]}" >&2
+            exit 1
+          fi
+          manifest="${manifests[0]}"
           grep -Eq '^honk ' "$manifest"
-          grep -Eq '^daeuniverse-repo ' "$manifest"
-          grep -Eq '^vantage-repo ' "$manifest"
           grep -Eq '^luci-lib-daeuniverse ' "$manifest"
           grep -Eq '^luci-app-honk ' "$manifest"
           grep -Eq '^luci-i18n-daeuniverse-zh-cn ' "$manifest"
@@ -349,6 +434,8 @@ jobs:
             echo 'Unexpected dae package in the honk firmware' >&2
             exit 1
           fi
+          test -n "$(find build_dir -type f -path '*/etc/apk/keys/daeuniverse.pem' -size +0c -print -quit)"
+          test -n "$(find build_dir -type f -path '*/etc/apk/keys/vantage-signing.pem' -size +0c -print -quit)"
           grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' "bin/targets/airoha/${{ matrix.target }}/config.buildinfo"
           test -n "$(find bin/packages -type f \( -name 'honk-*.apk' -o -name 'honk-*.ipk' \) -print -quit)"
           vmlinux="$(find build_dir -maxdepth 4 -type f -path "*linux-airoha_${{ matrix.target }}/*" \( -name vmlinux.debug -o -name vmlinux.unstripped \) -print -quit)"
