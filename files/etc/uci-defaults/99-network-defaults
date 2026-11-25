@@ -1,7 +1,5 @@
 #!/bin/sh
 
-# Apply conservative firewall and DNS defaults. DNS redirect is a dnsmasq option, not a firewall option. Disable it for
-# every configured dnsmasq instance so custom instances are covered too.
 for section in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p"); do
 	uci -q set "dhcp.$section.dns_redirect=0"
 done
