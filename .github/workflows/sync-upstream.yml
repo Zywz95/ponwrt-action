@@ -1,0 +1,149 @@
+name: Sync upstream and build
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: master-write
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream pins and dispatch release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Poll pbs05/ponwrt and pbs05/openwrt-pon-drivers
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const workflow_id = 'release-fork.yml';
+            const stateFile = 'configs/upstream-state.json';
+
+            const { data: repoMeta } = await github.rest.repos.get({ owner, repo });
+            const branch = repoMeta.default_branch;
+
+            const [{ data: ponwrtBranch }, { data: ponDriversBranch }] = await Promise.all([
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'ponwrt', branch: 'master' }),
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'master' })
+            ]);
+            const ponwrtSha = ponwrtBranch.commit.sha;
+            const ponDriversSha = ponDriversBranch.commit.sha;
+
+            let currentState = {};
+            let currentFileSha;
+            try {
+              const { data: current } = await github.rest.repos.getContent({
+                owner, repo, path: stateFile, ref: branch
+              });
+              currentFileSha = current.sha;
+              currentState = JSON.parse(Buffer.from(current.content, 'base64').toString('utf8'));
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            const prevPonwrtSha = currentState.ponwrt && currentState.ponwrt.revision;
+            const prevDriversSha = currentState.pon_drivers && currentState.pon_drivers.revision;
+            const ponwrtChanged = prevPonwrtSha !== ponwrtSha;
+            const driversChanged = prevDriversSha !== ponDriversSha;
+
+            if (!ponwrtChanged && !driversChanged) {
+              core.info(`Upstream unchanged (ponwrt=${ponwrtSha}, pon_drivers=${ponDriversSha})`);
+              await core.summary
+                .addHeading('Upstream unchanged: no new build')
+                .addRaw(`- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n`)
+                .write();
+              return;
+            }
+
+            const nextState = {
+              ponwrt: { branch: 'master', revision: ponwrtSha },
+              pon_drivers: { branch: 'master', revision: ponDriversSha },
+              updated_at: new Date().toISOString()
+            };
+            const commitMsg = ponwrtChanged && driversChanged
+              ? `sync: update ponwrt (${ponwrtSha.slice(0, 8)}) and pon-drivers (${ponDriversSha.slice(0, 8)})`
+              : ponwrtChanged
+                ? `sync: update ponwrt to ${ponwrtSha.slice(0, 8)}`
+                : `sync: update pon-drivers to ${ponDriversSha.slice(0, 8)}`;
+
+            const updateParams = {
+              owner,
+              repo,
+              path: stateFile,
+              branch,
+              message: commitMsg,
+              content: Buffer.from(JSON.stringify(nextState, null, 2) + '\n').toString('base64')
+            };
+            if (currentFileSha) {
+              updateParams.sha = currentFileSha;
+            }
+            const { data: updated } = await github.rest.repos.createOrUpdateFileContents(updateParams);
+            const buildSha = updated.commit.sha;
+            core.info(`Updated ${stateFile} on ${branch} in ${buildSha}`);
+
+            async function tagExists(candidate) {
+              try {
+                await github.rest.git.getRef({ owner, repo, ref: `tags/${candidate}` });
+                return true;
+              } catch (error) {
+                if (error.status === 404) return false;
+                throw error;
+              }
+            }
+
+            let tag = ponwrtChanged
+              ? `ponwrt-${ponwrtSha.slice(0, 8)}`
+              : `ponwrt-${ponwrtSha.slice(0, 8)}-drv-${ponDriversSha.slice(0, 8)}`;
+            if (await tagExists(tag)) {
+              tag = `ponwrt-${ponwrtSha.slice(0, 8)}-drv-${ponDriversSha.slice(0, 8)}`;
+              if (await tagExists(tag)) {
+                tag = `${tag}-${buildSha.slice(0, 8)}`;
+              }
+            }
+
+            await github.rest.git.createRef({
+              owner, repo, ref: `refs/tags/${tag}`, sha: buildSha
+            });
+
+            const { data: runs } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id, event: 'workflow_dispatch',
+              head_sha: buildSha, per_page: 1
+            });
+            if (runs.workflow_runs.length) {
+              const previous = runs.workflow_runs[0];
+              core.info(`A build already exists for ${buildSha}: ${previous.html_url}`);
+              return;
+            }
+
+            // Explicit dispatch is required: GITHUB_TOKEN pushes do not trigger push workflows.
+            await github.rest.actions.createWorkflowDispatch({
+              owner,
+              repo,
+              workflow_id,
+              ref: tag,
+              inputs: {
+                tag,
+                prerelease: 'false',
+                ponwrt_ref: ponwrtSha,
+                pon_drivers_ref: ponDriversSha
+              }
+            });
+            core.info(`Dispatched ${workflow_id} at ${tag} (${buildSha})`);
+            await core.summary
+              .addHeading('Upstream updated; release build dispatched')
+              .addRaw(
+                `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
+                `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
+                `- Assembly commit: \`${buildSha}\`\n` +
+                `- Release tag: \`${tag}\`\n\n`
+              )
+              .addLink('Release builds', `https://github.com/${owner}/${repo}/actions/workflows/${workflow_id}`)
+              .write();
