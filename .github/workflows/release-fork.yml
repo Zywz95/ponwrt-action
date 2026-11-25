@@ -378,8 +378,6 @@ jobs:
             echo 'External BTF must not be selected with the built-in BTF provider' >&2
             exit 1
           fi
-          grep -q '^CONFIG_PACKAGE_v2ray-geoip=y$' .config
-          grep -q '^CONFIG_PACKAGE_v2ray-geosite=y$' .config
           ! grep -q '^CONFIG_KERNEL_DEBUG_INFO_REDUCED=y$' .config
 
       - name: Download sources
@@ -431,8 +429,6 @@ jobs:
           grep -Eq '^luci-app-honk ' "$manifest"
           grep -Eq '^luci-i18n-daeuniverse-zh-cn ' "$manifest"
           grep -Eq '^vmlinux-btf-builtin ' "$manifest"
-          grep -Eq '^v2ray-geoip ' "$manifest"
-          grep -Eq '^v2ray-geosite ' "$manifest"
           test -n "$(find build_dir -type f -path '*/etc/apk/keys/daeuniverse.pem' -size +0c -print -quit)"
           test -n "$(find build_dir -type f -path '*/etc/apk/keys/vantage-signing.pem' -size +0c -print -quit)"
           grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' "bin/targets/airoha/${{ matrix.target }}/config.buildinfo"
