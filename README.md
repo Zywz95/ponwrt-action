@@ -5,10 +5,10 @@
 ## 仓库结构
 
 - `.github/workflows/release-fork.yml`：核心编译与发布工作流（支持手动指定 `ponwrt_ref` / `pon_drivers_ref` 试编上游分支或 PR，以及通过可选输入 `honk_tag` 回滚/锁定指定 `honk` Release 版本；在进入构建矩阵前自动做 Tag/Release 冲突快速失败校验）。
-- `.github/workflows/sync.yml`：统一轮询工作流（每小时 `:17` 避峰运行，并支持手动触发），单次同时检查 `pbs05/ponwrt`、`pbs05/openwrt-pon-drivers` 与 `daeuniverse/honk` 最新版本 Release，以单次提交更新 `configs/state.json` 后自动打 Tag 并触发 `release-fork.yml`。
+- `.github/workflows/sync.yml`：统一轮询工作流（每小时 `:17` 避峰运行，并支持手动触发），检查 `pbs05/ponwrt` 与 `pbs05/openwrt-pon-drivers` 更新，有变化时更新 `configs/state.json`、自动打 Tag 并触发 `release-fork.yml`（构建时自动拉取最新 `honk` Release，`honk` 单独更新不会触发编译）。
 - `.github/workflows/ci.yml`：快速静态校验工作流（~15 秒，监听 `push` 与 `pull_request`），执行单元测试、UCI 脚本权限与 `sh -n` 检查、JSON/YAML/`github-script` JS 语法校验、PEM 公钥验证及 LF 换行符检查。
-- `configs/ponwrt-fork.config`：同时叠加到 `an7581` 与 `an7583` 的配置片段（启用内核 BTF、`honk` + LuCI 中文包、`Vantage` 主题、禁用 `dae`/`argon`、屏蔽未发布运行时 feeds）。
-- `configs/state.json`：统一追踪 `ponwrt`、`pon_drivers` 与 `honk` 当前锁定版本的状态文件。
+- `configs/ponwrt-fork.config`：同时叠加到 `an7581` 与 `an7583` 的配置片段（启用内核 BTF、`honk` + LuCI 中文包、`Vantage` 主题、禁用 `argon`、屏蔽未发布运行时 feeds）。
+- `configs/state.json`：统一追踪 `ponwrt` 与 `pon_drivers` 当前锁定版本的状态文件。
 - `files/`：根文件系统覆盖层：
   - `files/etc/apk/keys/daeuniverse.pem`、`files/etc/apk/keys/vantage-signing.pem`：直接预置到根文件系统的用户态软件源签名公钥（免去独立 OpenWrt 打包目录）。
   - `files/etc/apk/repositories.d/customfeeds.list`：预置 `daeuniverse` 与 `vantage` 用户态 `apk` 软件源。
@@ -19,10 +19,10 @@
 ## 固件特性
 
 - **双目标构建**：同时产出 `an7581` 与 `an7583` 固件归档，内附完整版本元数据 `source-versions.json`。
-- **honk + BTF**：从官方 `daeuniverse/openwrt-packages` 与 `daeuniverse/honk` 源码构建 `honk`、嵌入式 doona UI、`luci-app-honk` 与中文语言包，启用 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 及 `vmlinux-btf-builtin`，且显式排除 `dae` / `daed`。手动触发 `release-fork.yml` 时可填写 `honk_tag`（如 `v0.1.0-beta.6`）以指定或回滚 `honk` 版本。
+- **honk + BTF**：从官方 `daeuniverse/openwrt-packages` 与 `daeuniverse/honk` 源码构建 `honk`、嵌入式 doona UI、`luci-app-honk` 与中文语言包，启用 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 及 `vmlinux-btf-builtin`。手动触发 `release-fork.yml` 时可填写 `honk_tag`（如 `v0.1.0-beta.6`）以指定或回滚 `honk` 版本。
 - **Vantage 主题**：构建时拉取最新 `anothaDev/luci-theme-vantage` Release 并移除 `luci-theme-argon`。
-- **保守网络默认项**：首次启动关闭流卸载、FullCone NAT 与 dnsmasq DNS 重定向；通过 `files/etc/apk/` 预置 `daeuniverse` 与 `vantage` 用户态 `apk` 源和签名公钥。
-- **构建加速与诊断**：合并 `apt-get` 依赖安装、`ponwrt/dl` 下载缓存按目标精确键命中（位于 `pon_drivers` 锁定之前避免驱动更新击穿缓存）、增加轻量 `~/.cargo/registry/cache` 缓存，并在并行编译失败时自动回退 `make -j1 V=s` 输出精确错误日志。
+- **保守网络默认项**：首次启动关闭流卸载与 dnsmasq DNS 重定向；通过 `files/etc/apk/` 预置 `daeuniverse` 与 `vantage` 用户态 `apk` 源和签名公钥。
+- **构建加速**：合并 `apt-get` 依赖安装、`ponwrt/dl` 下载缓存按目标精确键命中（位于 `pon_drivers` 锁定之前避免驱动更新击穿缓存），并增加轻量 `~/.cargo/registry/cache` 缓存。
 
 ## AN7583 `xgpon_stock_bwmap` 补丁说明（Option A）
 

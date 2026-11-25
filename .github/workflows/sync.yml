@@ -1,4 +1,4 @@
-name: Sync upstream and honk
+name: Sync upstream
 
 on:
   schedule:
@@ -15,11 +15,11 @@ concurrency:
 
 jobs:
   sync:
-    name: Sync upstream pins and honk release
+    name: Sync upstream pins
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Poll pbs05/ponwrt, pbs05/openwrt-pon-drivers, and daeuniverse/honk
+      - name: Poll pbs05/ponwrt and pbs05/openwrt-pon-drivers
         uses: actions/github-script@v8
         with:
           script: |
@@ -30,43 +30,9 @@ jobs:
             const { data: repoMeta } = await github.rest.repos.get({ owner, repo });
             const branch = repoMeta.default_branch;
 
-            async function latestHonkRelease() {
-              const releases = await github.paginate(github.rest.repos.listReleases, {
-                owner: 'daeuniverse', repo: 'honk', per_page: 100
-              });
-              const release = releases
-                .filter((item) => !item.draft && /^v?\d+\.\d+\.\d+/.test(item.tag_name))
-                .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
-              if (!release) {
-                throw new Error('No versioned release found for daeuniverse/honk');
-              }
-
-              const { data: ref } = await github.rest.git.getRef({
-                owner: 'daeuniverse', repo: 'honk', ref: `tags/${release.tag_name}`
-              });
-              let object = ref.object;
-              while (object.type === 'tag') {
-                const { data: tagObj } = await github.rest.git.getTag({
-                  owner: 'daeuniverse', repo: 'honk', tag_sha: object.sha
-                });
-                object = tagObj.object;
-              }
-              if (object.type !== 'commit') {
-                throw new Error(`honk release tag ${release.tag_name} does not resolve to a commit`);
-              }
-
-              const version = release.tag_name
-                .replace(/^v/, '')
-                .replace(/-alpha\./, '_alpha')
-                .replace(/-beta\./, '_beta')
-                .replace(/-rc\./, '_rc');
-              return { tag: release.tag_name, version, revision: object.sha };
-            }
-
-            const [{ data: ponwrtBranch }, { data: ponDriversBranch }, honk] = await Promise.all([
+            const [{ data: ponwrtBranch }, { data: ponDriversBranch }] = await Promise.all([
               github.rest.repos.getBranch({ owner: 'pbs05', repo: 'ponwrt', branch: 'master' }),
-              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'main' }),
-              latestHonkRelease()
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'main' })
             ]);
             const ponwrtSha = ponwrtBranch.commit.sha;
             const ponDriversSha = ponDriversBranch.commit.sha;
@@ -85,23 +51,19 @@ jobs:
 
             const prevPonwrtSha = currentState.ponwrt && currentState.ponwrt.revision;
             const prevDriversSha = currentState.pon_drivers && currentState.pon_drivers.revision;
-            const prevHonkTag = currentState.honk && currentState.honk.tag;
-            const prevHonkSha = currentState.honk && currentState.honk.revision;
 
             const ponwrtChanged = prevPonwrtSha !== ponwrtSha;
             const driversChanged = prevDriversSha !== ponDriversSha;
-            const honkChanged = prevHonkTag !== honk.tag || prevHonkSha !== honk.revision;
 
-            if (!ponwrtChanged && !driversChanged && !honkChanged) {
+            if (!ponwrtChanged && !driversChanged) {
               core.info(
-                `Everything unchanged (ponwrt=${ponwrtSha}, pon_drivers=${ponDriversSha}, honk=${honk.tag}@${honk.revision})`
+                `Everything unchanged (ponwrt=${ponwrtSha}, pon_drivers=${ponDriversSha})`
               );
               await core.summary
-                .addHeading('Upstream and honk unchanged: no new build')
+                .addHeading('Upstream unchanged: no new build')
                 .addRaw(
                   `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
-                  `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
-                  `- \`daeuniverse/honk\`: \`${honk.tag}\` (\`${honk.revision}\`)\n`
+                  `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n`
                 )
                 .write();
               return;
@@ -110,12 +72,10 @@ jobs:
             const nextState = {
               ponwrt: { branch: 'master', revision: ponwrtSha },
               pon_drivers: { branch: 'main', revision: ponDriversSha },
-              honk,
               updated_at: new Date().toISOString()
             };
 
             const changes = [];
-            if (honkChanged) changes.push(`honk ${honk.tag}`);
             if (ponwrtChanged) changes.push(`ponwrt ${ponwrtSha.slice(0, 8)}`);
             if (driversChanged) changes.push(`pon-drivers ${ponDriversSha.slice(0, 8)}`);
             const commitMsg = `sync: update ${changes.join(', ')}`;
@@ -156,9 +116,7 @@ jobs:
             }
 
             let tag;
-            if (honkChanged) {
-              tag = `honk-${honk.tag}-${ponwrtSha.slice(0, 8)}`;
-            } else if (ponwrtChanged) {
+            if (ponwrtChanged) {
               tag = `ponwrt-${ponwrtSha.slice(0, 8)}`;
             } else {
               tag = `ponwrt-${ponwrtSha.slice(0, 8)}-drv-${ponDriversSha.slice(0, 8)}`;
@@ -207,8 +165,7 @@ jobs:
                 tag,
                 prerelease: 'false',
                 ponwrt_ref: ponwrtSha,
-                pon_drivers_ref: ponDriversSha,
-                honk_tag: honk.tag
+                pon_drivers_ref: ponDriversSha
               }
             });
             core.info(`Dispatched ${workflowId} at ${tag} (${builtSha})`);
@@ -218,7 +175,6 @@ jobs:
                 `- Changes: ${changes.join(', ')}\n` +
                 `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
                 `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
-                `- \`daeuniverse/honk\`: \`${honk.tag}\` (\`${honk.revision}\`)\n` +
                 `- Assembly commit: \`${builtSha}\`\n` +
                 `- Release tag: \`${tag}\`\n\n`
               )

@@ -300,7 +300,6 @@ jobs:
           ./scripts/feeds install -p daeuniverse vmlinux-btf-builtin honk luci-lib-daeuniverse luci-app-honk
           test -L package/feeds/daeuniverse/honk
           test ! -e package/honk
-          test ! -e package/feeds/daeuniverse/dae
 
       - name: Prepare honk Rust and eBPF toolchains
         working-directory: ponwrt
@@ -371,10 +370,6 @@ jobs:
           fi
           grep -q '^CONFIG_PACKAGE_v2ray-geoip=y$' .config
           grep -q '^CONFIG_PACKAGE_v2ray-geosite=y$' .config
-          if grep -Eq '^CONFIG_PACKAGE_(dae|daed|luci-app-dae|luci-app-daed)=y$' .config; then
-            echo 'dae packages must not be selected in the honk firmware' >&2
-            exit 1
-          fi
           ! grep -q '^CONFIG_KERNEL_DEBUG_INFO_REDUCED=y$' .config
 
       - name: Download sources
@@ -428,10 +423,6 @@ jobs:
           grep -Eq '^vmlinux-btf-builtin ' "$manifest"
           grep -Eq '^v2ray-geoip ' "$manifest"
           grep -Eq '^v2ray-geosite ' "$manifest"
-          if grep -Eq '^(dae|daed|luci-app-dae|luci-app-daed) ' "$manifest"; then
-            echo 'Unexpected dae package in the honk firmware' >&2
-            exit 1
-          fi
           test -n "$(find build_dir -type f -path '*/etc/apk/keys/daeuniverse.pem' -size +0c -print -quit)"
           test -n "$(find build_dir -type f -path '*/etc/apk/keys/vantage-signing.pem' -size +0c -print -quit)"
           grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' "bin/targets/airoha/${{ matrix.target }}/config.buildinfo"
