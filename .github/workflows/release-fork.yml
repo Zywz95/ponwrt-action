@@ -233,8 +233,15 @@ jobs:
       - name: Overlay assembly files and config
         run: |
           set -euo pipefail
-          mkdir -p ponwrt/files
+          mkdir -p ponwrt/files/etc/apk/keys
           cp -a files/. ponwrt/files/
+          curl -fsSL --retry 3 -o ponwrt/files/etc/apk/keys/daeuniverse.pem \
+            https://openwrt.daeuniverse.org/public-key.pem
+          curl -fsSL --retry 3 -o ponwrt/files/etc/apk/keys/vantage-signing.pem \
+            https://anothadev.github.io/luci-theme-vantage/vantage-signing.pem
+          chmod 0644 ponwrt/files/etc/apk/keys/daeuniverse.pem ponwrt/files/etc/apk/keys/vantage-signing.pem
+          openssl pkey -pubin -in ponwrt/files/etc/apk/keys/daeuniverse.pem -noout
+          openssl pkey -pubin -in ponwrt/files/etc/apk/keys/vantage-signing.pem -noout
           cp configs/ponwrt-fork.config ponwrt/configs/ponwrt-fork.config
           test -x ponwrt/files/etc/uci-defaults/99-network-defaults
 

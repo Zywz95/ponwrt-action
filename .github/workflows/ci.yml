@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   validate:
-    name: Validate scripts, configs, keys, and workflows
+    name: Validate scripts, configs, and workflows
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -92,20 +92,6 @@ jobs:
           if script_count == 0:
               raise SystemExit("Expected at least one actions/github-script block to validate")
           PY
-
-      - name: Validate APK signing public keys
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          keys=(files/etc/apk/keys/*.pem)
-          if [ "${#keys[@]}" -eq 0 ]; then
-            echo "No PEM keys found under files/etc/apk/keys/" >&2
-            exit 1
-          fi
-          for f in "${keys[@]}"; do
-            openssl pkey -pubin -in "$f" -noout
-            echo "OK PEM: $f"
-          done
 
       - name: Verify LF-only line endings
         run: |
