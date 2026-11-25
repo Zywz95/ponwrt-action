@@ -65,7 +65,7 @@ jobs:
 
             const [{ data: ponwrtBranch }, { data: ponDriversBranch }, honk] = await Promise.all([
               github.rest.repos.getBranch({ owner: 'pbs05', repo: 'ponwrt', branch: 'master' }),
-              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'master' }),
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'main' }),
               latestHonkRelease()
             ]);
             const ponwrtSha = ponwrtBranch.commit.sha;
@@ -109,7 +109,7 @@ jobs:
 
             const nextState = {
               ponwrt: { branch: 'master', revision: ponwrtSha },
-              pon_drivers: { branch: 'master', revision: ponDriversSha },
+              pon_drivers: { branch: 'main', revision: ponDriversSha },
               honk,
               updated_at: new Date().toISOString()
             };

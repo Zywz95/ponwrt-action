@@ -19,7 +19,7 @@ on:
         default: master
         type: string
       pon_drivers_ref:
-        description: Upstream pbs05/openwrt-pon-drivers branch, tag, or commit SHA (empty = master)
+        description: Upstream pbs05/openwrt-pon-drivers branch, tag, or commit SHA (empty = main)
         required: false
         default: ''
         type: string
@@ -138,7 +138,7 @@ jobs:
             }
 
             const ponwrtRef = (process.env.PONWRT_REF || '').trim() || 'master';
-            const ponDriversRef = (process.env.PON_DRIVERS_REF || '').trim() || 'master';
+            const ponDriversRef = (process.env.PON_DRIVERS_REF || '').trim() || 'main';
             const explicitHonkTag = (process.env.HONK_TAG || '').trim();
 
             const [ponwrt, ponDrivers, honk, vantage, feed] = await Promise.all([
