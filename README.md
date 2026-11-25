@@ -5,7 +5,7 @@
 ## 仓库结构
 
 - `.github/workflows/release-fork.yml`：核心编译与发布工作流（支持手动指定 `ponwrt_ref` / `pon_drivers_ref` 试编上游分支或 PR，以及通过可选输入 `honk_tag` 回滚/锁定指定 `honk` Release 版本；在进入构建矩阵前自动做 Tag/Release 冲突快速失败校验）。
-- `.github/workflows/sync.yml`：统一轮询工作流（每小时 `:17` 避峰运行，并支持手动触发），检查 `pbs05/ponwrt` 与 `pbs05/openwrt-pon-drivers` 更新，有变化时更新 `configs/state.json`、自动打 Tag 并触发 `release-fork.yml`（构建时自动拉取最新 `honk` Release，`honk` 单独更新不会触发编译）。
+- `.github/workflows/sync.yml`：统一轮询工作流（每 6 小时 `:30` 运行，并支持手动触发），检查 `pbs05/ponwrt` 与 `pbs05/openwrt-pon-drivers` 更新，有变化时更新 `configs/state.json` 并触发 `release-fork.yml`（编译发布成功后由 `release-fork.yml` 自动打 Tag；构建时自动拉取最新 `honk` Release，`honk` 单独更新不会触发编译）。
 - `.github/workflows/ci.yml`：快速静态校验工作流（~15 秒，监听 `push` 与 `pull_request`），执行单元测试、UCI 脚本权限与 `sh -n` 检查、JSON/YAML/`github-script` JS 语法校验及 LF 换行符检查。
 - `configs/ponwrt-fork.config`：同时叠加到 `an7581` 与 `an7583` 的配置片段（启用内核 BTF、`honk` + LuCI 中文包、`Vantage` 主题、禁用 `argon`、屏蔽未发布运行时 feeds）。
 - `configs/state.json`：统一追踪 `ponwrt` 与 `pon_drivers` 当前锁定版本的状态文件。

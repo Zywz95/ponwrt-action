@@ -2,7 +2,7 @@ name: Sync upstream
 
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '30 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -151,16 +151,14 @@ jobs:
               return;
             }
 
-            await github.rest.git.createRef({
-              owner, repo, ref: `refs/tags/${tag}`, sha: builtSha
-            });
-
             // Explicit dispatch is required: GITHUB_TOKEN pushes do not trigger push workflows.
+            // Dispatch on the default branch instead of creating the tag upfront so a failed
+            // build does not leave an orphan tag; release-fork.yml creates the tag on release.
             await github.rest.actions.createWorkflowDispatch({
               owner,
               repo,
               workflow_id: workflowId,
-              ref: tag,
+              ref: branch,
               inputs: {
                 tag,
                 prerelease: 'false',
@@ -168,7 +166,7 @@ jobs:
                 pon_drivers_ref: ponDriversSha
               }
             });
-            core.info(`Dispatched ${workflowId} at ${tag} (${builtSha})`);
+            core.info(`Dispatched ${workflowId} on ${branch} for ${tag} (${builtSha})`);
             await core.summary
               .addHeading('State updated; release build dispatched')
               .addRaw(

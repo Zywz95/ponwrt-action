@@ -40,6 +40,7 @@ jobs:
   versions:
     name: Resolve upstream and package versions
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       pins: ${{ steps.resolve.outputs.result }}
     steps:
@@ -314,7 +315,7 @@ jobs:
           src="$GITHUB_WORKSPACE/ponwrt/feeds/daeuniverse/honk/src"
           stable="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["toolchain"]["channel"])' "$src/rust-toolchain.toml")"
           nightly="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["toolchain"]["channel"])' "$src/crates/honk-ebpf/rust-toolchain.toml")"
-          rustup toolchain install "$stable" --profile minimal --component rustfmt --component clippy --target aarch64-unknown-linux-musl
+          rustup toolchain install "$stable" --profile minimal --target aarch64-unknown-linux-musl
           rustup toolchain install "$nightly" --profile minimal --component rust-src --component llvm-tools
           linker_version="$(awk -F= '$1 == "BPF_LINKER_VERSION" {print $2}' "$src/.github/ci/pins.env")"
           linker_sha256="$(awk -F= '$1 == "BPF_LINKER_SHA256" {print $2}' "$src/.github/ci/pins.env")"
@@ -482,6 +483,7 @@ jobs:
       - versions
       - build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
 
