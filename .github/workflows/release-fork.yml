@@ -391,9 +391,7 @@ jobs:
 
       - name: Build ${{ matrix.target }}
         working-directory: ponwrt
-        run: |
-          make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}" \
-            || make -j1 V=s HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
+        run: make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
 
       - name: Verify theme package
         working-directory: ponwrt
