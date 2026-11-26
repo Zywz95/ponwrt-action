@@ -2,6 +2,28 @@
 
 精简的 GitHub Actions 固件组装仓库（不含 OpenWrt 源码树）。构建时按锁定提交拉取上游 [`pbs05/ponwrt`](https://github.com/pbs05/ponwrt) 与 [`pbs05/openwrt-pon-drivers`](https://github.com/pbs05/openwrt-pon-drivers)，叠加自定义配置、覆盖层文件与幂等补丁，自动编译并发布 `airoha/an7581` 与 `airoha/an7583` 固件。
 
+## 可用机型
+
+构建直接采用上游 [`pbs05/ponwrt`](https://github.com/pbs05/ponwrt) 的 `configs/an7581.config` 与 `configs/an7583.config`，Release 产物分别打包为 `ponwrt-an7581.tar.zst` 与 `ponwrt-an7583.tar.zst`，当前包含以下机型：
+
+| SoC | 机型 | Profile（固件标识） | 原厂校准/身份数据分区 |
+| --- | --- | --- | --- |
+| AN7581 | FiberHome AN4475-G2 | `fiberhome_an4475-g2` | `factory`（2 MiB AN4-2MiB） |
+| AN7581 | FiberHome HG5382A | `fiberhome_hg5382a` | `factory` |
+| AN7581 | FiberHome HG5585F CT | `fiberhome_hg5585f-ct`、`fiberhome_hg5585f-ct-usb-sfp` | `factory` |
+| AN7581 | FiberHome HG5585F CU | `fiberhome_hg5585f-cu`、`fiberhome_hg5585f-cu-usb-sfp` | `factory` |
+| AN7581 | Gemtek XG2010G | `gemtek_xg2010g` | `dsd` |
+| AN7581 | Nokia XG-040G-MD (UBI) | `nokia_xg-040g-md-ubi`、`nokia_xg-040g-md-ubi-usb-sfp` | `bosa`、`ri` |
+| AN7581 | Nokia XG-040G-TF (UBI) | `nokia_xg-040g-tf-ubi` | `bosa`、`ri` |
+| AN7581 | UnionMan UNG00A | `unionman_ung00a` | `reservearea` |
+| AN7581 | ZNXT ZN504XG-D | `znxt_zn504xg-d` | `reservearea` |
+| AN7581 | ZNXT ZN515XG-D | `znxt_zn515xg-d` | `reservearea` |
+| AN7583 | Nokia XG-040G-MF | `nokia_xg-040g-mf`、`nokia_xg-040g-mf-ubi` | `bosa`、`ri` |
+
+> [!NOTE]
+> - 刷机前请先通过 [`AN758x-Stock2UBI`](https://github.com/pbs05/an758x-stock2ubi) 备份原厂闪存并安装 [`AN758x U-Boot`](https://github.com/pbs05/uboot-an758x) 的 UBI 布局；刷入后通过 U-Boot Web 或 LuCI（**网络 → PON → 配置 → PON board data**）恢复对应分区（烽火 `factory` 需先用 [`FiberHome Factory`](https://github.com/pbs05/fiberhome-factory) 转换）。
+> - 支持列表随上游配置自动同步；上游源码已定义但未在默认配置启用的机型（如 `h3c_hm2004-du`）暂不包含在 Release 产物中，待上游启用后会自动纳入。
+
 ## 特性
 
 - **自动同步与发版**：每 6 小时（`:30`）轮询 `ponwrt` 与 `openwrt-pon-drivers`，有更新时自动触发双目标编译并在成功后打 Tag 发布 Release；支持手动指定 `ponwrt_ref`、`pon_drivers_ref`、`honk_tag`。
