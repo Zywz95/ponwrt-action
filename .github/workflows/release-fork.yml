@@ -227,7 +227,8 @@ jobs:
           set -euo pipefail
           git init ponwrt
           git -C ponwrt remote add origin https://github.com/pbs05/ponwrt.git
-          git -C ponwrt fetch --depth 1 origin "$PONWRT_REVISION"
+          # Full history is required so COMMITCOUNT (base-files version) and scripts/getver.sh resolve accurately.
+          git -C ponwrt fetch origin "$PONWRT_REVISION"
           git -C ponwrt checkout --detach FETCH_HEAD
           test "$(git -C ponwrt rev-parse HEAD)" = "$PONWRT_REVISION"
 
