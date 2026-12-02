@@ -60,3 +60,16 @@
 | `files/etc/uci-defaults/99-network-defaults` | 首次启动网络默认配置脚本（`0755`） |
 | `scripts/patch-airoha-xpon.py`、`scripts/patch-luci-upnp.py` | 构建期幂等修补脚本 |
 | `tests/test_patch_airoha_xpon.py` | 补丁单元测试（`python3 -m unittest discover -s tests -v`） |
+
+## 致谢
+
+感谢以下开源项目与上游仓库为本仓库的构建、驱动、代理与界面提供支持：
+
+- [`pbs05/ponwrt`](https://github.com/pbs05/ponwrt) — 上游 Airoha AN7581 / AN7583 PonWrt 固件源码与机型配置
+- [`pbs05/openwrt-pon-drivers`](https://github.com/pbs05/openwrt-pon-drivers) — Airoha xPON 驱动软件包源（`airoha-xpon` 等）
+- [`pbs05/an758x-stock2ubi`](https://github.com/pbs05/an758x-stock2ubi)、[`pbs05/uboot-an758x`](https://github.com/pbs05/uboot-an758x)、[`pbs05/fiberhome-factory`](https://github.com/pbs05/fiberhome-factory) — AN758x 刷机、U-Boot 引导与原厂校准数据转换工具
+- [`daeuniverse/honk`](https://github.com/daeuniverse/honk) — 基于 eBPF 的透明代理核心与嵌入式 doona UI
+- [`daeuniverse/openwrt-packages`](https://github.com/daeuniverse/openwrt-packages) — `honk`、`luci-app-honk`、`vmlinux-btf-builtin` 等 OpenWrt 软件包源与签名软件库
+- [`anothaDev/luci-theme-vantage`](https://github.com/anothaDev/luci-theme-vantage) — LuCI Vantage 主题、配套配置插件与签名软件库
+- [`aya-rs/bpf-linker`](https://github.com/aya-rs/bpf-linker) — 编译 `honk` eBPF 程序所需的 BPF 链接器
+- [`immortalwrt/immortalwrt`](https://github.com/immortalwrt/immortalwrt) / [`openwrt/openwrt`](https://github.com/openwrt/openwrt) — 底层固件构建框架与软件包生态
