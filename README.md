@@ -30,7 +30,7 @@
 - **honk + 内核 BTF**：源码构建最新 `daeuniverse/honk`（含嵌入式 doona UI）及 `luci-app-honk` 中文包，开启 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 与 `vmlinux-btf-builtin`，预置不含节点的 `/etc/honk/config.dae` 规则模板（含 `60s` 节点健康检查与 Google/Cloudflare 双海外 DoH）。
 - **Vantage 主题**：集成最新 `anothaDev/luci-theme-vantage` 并移除 `luci-theme-argon`。
 - **网络默认项与安全基线**：首次启动关闭流卸载（兼容 `honk` eBPF）与全局 Full-Cone NAT，关闭 `dnsmasq` DNS 重定向并排除 `wan`/`wan_6` 监听、设置 `min_cache_ttl=60`，禁用 `upnpd` 允许私有 WAN IPv4；预置 `daeuniverse` / `vantage` 用户态 `apk` 源，构建期动态拉取并校验签名公钥。
-- **Airoha QDMA 多核中断均衡与网络栈调优**：内置 `/etc/init.d/airoha-irq-affinity`（`START=24`，早于 `packet_steering` 运行），与 OpenWrt `packet-steering.uc` 自动联动，兼容双核 `an7583` 与四核 `an7581` 且在上游原生支持多核均衡时自动退让；配套 `/etc/sysctl.d/99-ponwrt-perf.conf` 优化长连接代理与高速宽带 TCP/NAPI 参数。
+- **Airoha QDMA 多核中断均衡与自适应网络栈调优**：内置 `/etc/init.d/airoha-irq-affinity`（`START=24`，早于 `packet_steering` 运行），与 OpenWrt `packet-steering.uc` 自动联动，兼容双核 `an7583` 与四核 `an7581` 且在上游原生支持多核均衡时自动退让；配套 `/etc/sysctl.d/99-ponwrt-perf.conf` 与 `/etc/init.d/ponwrt-net-tune`（`START=12`）按 `MemTotal` 自动分档（256M / 512M / 1G+）优化长连接代理与高速宽带 TCP/NAPI 参数。
 - **驱动与 LuCI 补丁**：幂等修复 `luci-app-upnp` nftables 计数正则，并为 `airoha-xpon` 添加 AN7583 XG-PON BWmap 兼容参数。
 
 ## AN7583 `xgpon_stock_bwmap` 补丁
@@ -73,7 +73,8 @@
 | `files/etc/honk/config.dae` | 预置 `honk` 全局/DNS/分流规则模板（不含节点，权限 `0600`） |
 | `files/etc/apk/repositories.d/customfeeds.list` | `daeuniverse` 与 `vantage` 用户态 `apk` 软件源 |
 | `files/etc/init.d/airoha-irq-affinity` | Airoha QDMA0/QDMA1 多核 IRQ 均衡服务（`0755`，`START=24`） |
-| `files/etc/sysctl.d/99-ponwrt-perf.conf` | TCP / NAPI / Conntrack 网络栈性能与代理长连接调优参数 |
+| `files/etc/init.d/ponwrt-net-tune` | 按 `MemTotal` 自动分档设置 TCP 窗口与 backlog 上限（`0755`，`START=12`） |
+| `files/etc/sysctl.d/99-ponwrt-perf.conf` | 内存无关的 TCP / NAPI 通用性能与代理长连接调优参数 |
 | `files/etc/uci-defaults/99-network-defaults` | 首次启动网络与安全默认配置脚本（`0755`） |
 | `scripts/patch-airoha-xpon.py`、`scripts/patch-luci-upnp.py` | 构建期幂等修补脚本 |
 | `tests/test_patch_airoha_xpon.py`、`tests/test_overlay_files.py` | 补丁与覆盖层单元测试（`python3 -m unittest discover -s tests -v`） |

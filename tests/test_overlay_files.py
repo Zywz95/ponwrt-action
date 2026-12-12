@@ -77,6 +77,8 @@ class OverlayFilesTests(unittest.TestCase):
         self.assertIn("min_cache_ttl=60", text)
         self.assertIn("/etc/init.d/airoha-irq-affinity enable", text)
         self.assertIn("/etc/init.d/airoha-irq-affinity start", text)
+        self.assertIn("/etc/init.d/ponwrt-net-tune enable", text)
+        self.assertIn("/etc/init.d/ponwrt-net-tune start", text)
 
     def test_sysctl_perf_conf_syntax_and_keys(self) -> None:
         path = REPO_ROOT / "files" / "etc" / "sysctl.d" / "99-ponwrt-perf.conf"
@@ -94,10 +96,27 @@ class OverlayFilesTests(unittest.TestCase):
             kv[k.strip()] = v.strip()
 
         self.assertEqual(kv.get("net.ipv4.tcp_slow_start_after_idle"), "0")
-        self.assertEqual(kv.get("net.core.netdev_max_backlog"), "4096")
         self.assertEqual(kv.get("net.core.netdev_budget"), "600")
         self.assertEqual(kv.get("net.ipv4.tcp_fastopen"), "3")
         self.assertEqual(kv.get("net.ipv4.tcp_mtu_probing"), "1")
+        # RAM-dependent ceilings belong in ponwrt-net-tune, not hardcoded here.
+        self.assertNotIn("net.ipv4.tcp_rmem", kv)
+        self.assertNotIn("net.ipv4.tcp_wmem", kv)
+        self.assertNotIn("net.core.netdev_max_backlog", kv)
+
+    def test_ram_tiered_net_tune_script(self) -> None:
+        path = REPO_ROOT / "files" / "etc" / "init.d" / "ponwrt-net-tune"
+        raw = path.read_bytes()
+        self.assertNotIn(b"\r", raw, "ponwrt-net-tune must use LF line endings")
+        text = raw.decode("utf-8")
+
+        self.assertTrue(text.startswith("#!/bin/sh /etc/rc.common\n"))
+        self.assertIn("START=12\n", text)
+        self.assertIn("/proc/meminfo", text)
+        self.assertIn("4194304", text)
+        self.assertIn("8388608", text)
+        self.assertIn("12582912", text)
+        self.assertNotIn("scaling_governor", text)
 
 
 if __name__ == "__main__":

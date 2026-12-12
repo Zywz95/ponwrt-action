@@ -26,6 +26,8 @@ jobs:
           sh -n files/etc/uci-defaults/99-network-defaults
           test -x files/etc/init.d/airoha-irq-affinity
           sh -n files/etc/init.d/airoha-irq-affinity
+          test -x files/etc/init.d/ponwrt-net-tune
+          sh -n files/etc/init.d/ponwrt-net-tune
 
       - name: Validate JSON config files
         run: |
