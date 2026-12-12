@@ -1,0 +1,2 @@
+# Enforce LF line endings across all text files to match CI and OpenWrt target requirements.
+* text=auto eol=lf

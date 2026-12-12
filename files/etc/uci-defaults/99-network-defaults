@@ -27,6 +27,7 @@ fi
 
 if [ -x /etc/init.d/airoha-irq-affinity ]; then
 	/etc/init.d/airoha-irq-affinity enable
+	/etc/init.d/airoha-irq-affinity start
 fi
 
 uci -q commit dhcp

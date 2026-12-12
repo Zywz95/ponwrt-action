@@ -185,7 +185,7 @@ def patch_xgpon_c(text: str) -> tuple[str, str]:
             )
 
     if not _has_xgpon_stock_bwmap_param(updated):
-        if re.search(r"\bxgpon_stock_bwmap\b", updated[:body_start]):
+        if re.search(r"\bxgpon_stock_bwmap\b", text[:body_start]):
             raise PatchError(
                 "Found existing xgpon_stock_bwmap symbol without module_param in airoha-xpon-xgpon.c"
             )

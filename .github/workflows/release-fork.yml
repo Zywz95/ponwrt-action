@@ -242,12 +242,15 @@ jobs:
           curl -fsSL --retry 3 -o ponwrt/files/etc/apk/keys/vantage-signing.pem \
             https://anothadev.github.io/luci-theme-vantage/vantage-signing.pem
           chmod 0644 ponwrt/files/etc/apk/keys/daeuniverse.pem ponwrt/files/etc/apk/keys/vantage-signing.pem
+          chmod 0644 ponwrt/files/etc/sysctl.d/99-ponwrt-perf.conf
           chmod 0600 ponwrt/files/etc/honk/config.dae
+          chmod 0755 ponwrt/files/etc/uci-defaults/99-network-defaults ponwrt/files/etc/init.d/airoha-irq-affinity
           openssl pkey -pubin -in ponwrt/files/etc/apk/keys/daeuniverse.pem -noout
           openssl pkey -pubin -in ponwrt/files/etc/apk/keys/vantage-signing.pem -noout
           cp configs/ponwrt-fork.config ponwrt/configs/ponwrt-fork.config
           test -x ponwrt/files/etc/uci-defaults/99-network-defaults
           test -x ponwrt/files/etc/init.d/airoha-irq-affinity
+          test -s ponwrt/files/etc/sysctl.d/99-ponwrt-perf.conf
           test -s ponwrt/files/etc/honk/config.dae
 
       - name: Cache downloads
@@ -394,6 +397,15 @@ jobs:
           restore-keys: |
             ponwrt-cargo-${{ runner.os }}-
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ponwrt/.ccache
+          key: ponwrt-ccache-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-${{ hashFiles('configs/ponwrt-fork.config') }}
+          restore-keys: |
+            ponwrt-ccache-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-
+            ponwrt-ccache-${{ matrix.target }}-
+
       - name: Build ${{ matrix.target }}
         working-directory: ponwrt
         run: make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
@@ -533,6 +545,8 @@ jobs:
               "### Build Notes",
               "- Targets: `airoha/an7581` and `airoha/an7583`.",
               "- AN7583 defaults to `airoha-xpon` module parameter `xgpon_stock_bwmap=1` (`DBG_BWM_CHK_CTRL=0x00820000`, rollback-capable via `/etc/modules.d/*airoha-xpon*`); AN7581 keeps default `0` and OMCC default remains `0xb0`.",
+              "- Built-in `/etc/init.d/airoha-irq-affinity` (`START=24`) balances QDMA0/QDMA1 IRQs with `packet-steering.uc` on both 2-core AN7583 and 4-core AN7581 (auto-yields if upstream already spreads IRQs).",
+              "- Built-in `/etc/sysctl.d/99-ponwrt-perf.conf` tunes TCP/NAPI buffers for high-BDP proxy & PPPoE workloads (`tcp_slow_start_after_idle=0`, `netdev_max_backlog=4096`, `netdev_budget=600`, `tcp_fastopen=3`, `tcp_mtu_probing=1`).",
               "- Full resolved metadata is embedded in `source-versions.json` inside each target archive.",
               "",
           ]
