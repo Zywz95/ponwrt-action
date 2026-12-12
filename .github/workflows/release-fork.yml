@@ -247,6 +247,7 @@ jobs:
           openssl pkey -pubin -in ponwrt/files/etc/apk/keys/vantage-signing.pem -noout
           cp configs/ponwrt-fork.config ponwrt/configs/ponwrt-fork.config
           test -x ponwrt/files/etc/uci-defaults/99-network-defaults
+          test -x ponwrt/files/etc/init.d/airoha-irq-affinity
           test -s ponwrt/files/etc/honk/config.dae
 
       - name: Cache downloads

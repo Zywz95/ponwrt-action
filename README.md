@@ -27,9 +27,10 @@
 ## 特性
 
 - **自动同步与发版**：每 6 小时（`:30`）轮询 `ponwrt` 与 `openwrt-pon-drivers`，有更新时自动触发双目标编译并在成功后打 Tag 发布 Release；支持手动指定 `ponwrt_ref`、`pon_drivers_ref`、`honk_tag`。
-- **honk + 内核 BTF**：源码构建最新 `daeuniverse/honk`（含嵌入式 doona UI）及 `luci-app-honk` 中文包，开启 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 与 `vmlinux-btf-builtin`，预置不含节点的 `/etc/honk/config.dae` 规则模板。
+- **honk + 内核 BTF**：源码构建最新 `daeuniverse/honk`（含嵌入式 doona UI）及 `luci-app-honk` 中文包，开启 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 与 `vmlinux-btf-builtin`，预置不含节点的 `/etc/honk/config.dae` 规则模板（含 `60s` 节点健康检查与 Google/Cloudflare 双海外 DoH）。
 - **Vantage 主题**：集成最新 `anothaDev/luci-theme-vantage` 并移除 `luci-theme-argon`。
-- **网络默认项与软件源**：首次启动关闭流卸载与 dnsmasq DNS 重定向；预置 `daeuniverse` / `vantage` 用户态 `apk` 源，构建期动态拉取并校验签名公钥。
+- **网络默认项与安全基线**：首次启动关闭流卸载（兼容 `honk` eBPF）与全局 Full-Cone NAT，关闭 `dnsmasq` DNS 重定向并排除 `wan`/`wan_6` 监听、设置 `min_cache_ttl=60`，禁用 `upnpd` 允许私有 WAN IPv4；预置 `daeuniverse` / `vantage` 用户态 `apk` 源，构建期动态拉取并校验签名公钥。
+- **Airoha QDMA 多核中断均衡**：内置 `/etc/init.d/airoha-irq-affinity`（`START=24`，早于 `packet_steering` 运行），与 OpenWrt `packet-steering.uc` 自动联动，兼容双核 `an7583` 与四核 `an7581` 且在上游原生支持多核均衡时自动退让。
 - **驱动与 LuCI 补丁**：幂等修复 `luci-app-upnp` nftables 计数正则，并为 `airoha-xpon` 添加 AN7583 XG-PON BWmap 兼容参数。
 
 ## AN7583 `xgpon_stock_bwmap` 补丁
@@ -46,6 +47,20 @@
   ```
 - **免刷机关闭**：将 `/etc/modules.d/*airoha-xpon*` 中的 `xgpon_stock_bwmap=1` 改为 `0`（或删除）后重启。
 
+## Airoha QDMA 中断多核均衡（`airoha-irq-affinity`）
+
+默认情况下 `airoha_eth` 的 QDMA0（电口 `lan1` + `eth0` 交换芯片）与 QDMA1（`pon0`）硬中断全部集中在 CPU0，会触发 `packet-steering.uc` 将全部 RX 队列 RPS 强行导向其他核并产生大量跨核 IPI。本仓库内置 `files/etc/init.d/airoha-irq-affinity`（`START=24`，运行于 `START=25` 的 `packet_steering` 之前）：
+
+- **动态识别与上游兼容**：按 `/proc/interrupts` 中的 `airoha_eth.<N>` 名称动态查找 IRQ（不写死 IRQ 编号）；若检测到上游内核/驱动/RSS 已将 `airoha_eth.*` 分散到 `>= 2` 个 CPU，脚本会自动静默跳过，不覆盖上游配置。
+- **双目标自适应**：将 QDMA0（`airoha_eth.0..3`）绑至 CPU0、QDMA1（`airoha_eth.4..7`）绑至 CPU1：
+  - **双核 `an7583`**：`packet-steering.uc` 自动识别双核均有硬中断，关闭多余跨核 RPS（消除跨核 IPI），CPU0/CPU1 分别直通处理电口与 PON 口流量。
+  - **四核 `an7581`**：`packet-steering.uc` 自动将软件协议栈 RPS 分流至剩余的 CPU2 + CPU3，四核协同满载。
+- **刷机后核验与关闭**：
+  ```sh
+  grep airoha_eth /proc/interrupts
+  /etc/init.d/airoha-irq-affinity disable   # 如需停用并恢复默认
+  ```
+
 ## 仓库结构
 
 | 路径 | 说明 |
@@ -57,7 +72,8 @@
 | `configs/state.json` | 追踪 `ponwrt` 与 `pon_drivers` 当前锁定提交 |
 | `files/etc/honk/config.dae` | 预置 `honk` 全局/DNS/分流规则模板（不含节点，权限 `0600`） |
 | `files/etc/apk/repositories.d/customfeeds.list` | `daeuniverse` 与 `vantage` 用户态 `apk` 软件源 |
-| `files/etc/uci-defaults/99-network-defaults` | 首次启动网络默认配置脚本（`0755`） |
+| `files/etc/init.d/airoha-irq-affinity` | Airoha QDMA0/QDMA1 多核 IRQ 均衡服务（`0755`，`START=24`） |
+| `files/etc/uci-defaults/99-network-defaults` | 首次启动网络与安全默认配置脚本（`0755`） |
 | `scripts/patch-airoha-xpon.py`、`scripts/patch-luci-upnp.py` | 构建期幂等修补脚本 |
 | `tests/test_patch_airoha_xpon.py` | 补丁单元测试（`python3 -m unittest discover -s tests -v`） |
 

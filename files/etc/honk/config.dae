@@ -17,7 +17,7 @@ global {
     log_file: ''
     tcp_check_url: 'https://www.gstatic.com/generate_204'
     tcp_check_http_method: HEAD
-    check_interval: 300s
+    check_interval: 60s
     bootstrap_resolver: '223.5.5.5:53'
     # Hold ambiguous LAN UDP first packets through NFQUEUE. Requires the
     # nfnetlink_queue and nft_queue kernel modules, which the package depends on.
@@ -29,6 +29,7 @@ dns {
         # dnsmasq on the router; honk sends its own DNS lookups there.
         ali_dns: 'https://223.5.5.5/dns-query' -> direct
         google_dns: 'https://8.8.8.8/dns-query' -> auto_fallback
+        cf_dns: 'https://1.1.1.1/dns-query' -> auto_fallback
         router_dns: 'udp://127.0.0.1:53' -> direct
     }
     routing {
@@ -36,12 +37,13 @@ dns {
             qtype(https) -> reject
             qname(suffix: lan) -> router_dns
             qname(geosite:cn, geosite:apple, geosite:google-cn, geosite:category-games@cn, geosite:private) -> ali_dns
-            fallback: google_dns
+            qname(geosite:google) -> google_dns
+            fallback: cf_dns
         }
         response {
             # accept the answer; naming an upstream here re-queries it, and
             # naming the request's own upstream is a cycle that fails every query
-            upstream(google_dns, router_dns, ali_dns) -> accept
+            upstream(google_dns, cf_dns, router_dns, ali_dns) -> accept
             fallback: accept
         }
     }

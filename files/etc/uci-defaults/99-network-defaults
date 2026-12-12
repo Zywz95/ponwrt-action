@@ -2,12 +2,35 @@
 
 uci -q set firewall.@defaults[0].flow_offloading='0'
 uci -q delete firewall.@defaults[0].flow_offloading_hw
+uci -q set firewall.@defaults[0].fullcone='0'
+uci -q delete firewall.@defaults[0].fullcone6
+
+add_list_once() {
+	key="$1"
+	val="$2"
+	for existing in $(uci -q get "$key"); do
+		[ "$existing" = "$val" ] && return 0
+	done
+	uci -q add_list "$key=$val"
+}
 
 for section in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p"); do
 	uci -q set "dhcp.$section.dns_redirect=0"
+	uci -q set "dhcp.$section.min_cache_ttl=60"
+	add_list_once "dhcp.$section.notinterface" "wan"
+	add_list_once "dhcp.$section.notinterface" "wan_6"
 done
+
+if uci -q get upnpd.config >/dev/null 2>&1; then
+	uci -q set upnpd.config.ext_allow_private_ipv4='0'
+fi
+
+if [ -x /etc/init.d/airoha-irq-affinity ]; then
+	/etc/init.d/airoha-irq-affinity enable
+fi
 
 uci -q commit dhcp
 uci -q commit firewall
+uci -q commit upnpd
 
 exit 0

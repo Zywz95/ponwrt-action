@@ -19,11 +19,13 @@ jobs:
       - name: Run Python unit tests
         run: python3 -m unittest discover -s tests -v
 
-      - name: Validate UCI defaults script
+      - name: Validate shell scripts
         run: |
           set -euo pipefail
           test -x files/etc/uci-defaults/99-network-defaults
           sh -n files/etc/uci-defaults/99-network-defaults
+          test -x files/etc/init.d/airoha-irq-affinity
+          sh -n files/etc/init.d/airoha-irq-affinity
 
       - name: Validate JSON config files
         run: |
