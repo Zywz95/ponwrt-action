@@ -50,21 +50,21 @@ dns {
 }
 
 routing {
-  pname(dnsmasq) && l4proto(udp) && dport(53) -> direct(must)
-  # dae presets: the LAN and multicast stay off the proxy
-  dip(224.0.0.0/3, 'ff00::/8') -> direct(must)
-  dip(geoip:private) && !dport(53) -> direct(must)
-  # Google China services and mainland games
-  domain(geosite:google-cn, geosite:category-games@cn) -> direct
-  domain(geosite:apple) -> direct
-  domain(geosite:github) -> proxy
-  domain(geosite:microsoft) -> direct
-  # Mainland China
-  domain(geosite:cn) -> direct
-  dip(geoip:cn) -> direct
-  # 代理节点均为 xtls-rprx-vision，阻断代理侧 UDP 443 让浏览器秒切 TCP
-  l4proto(udp) && dport(443) -> block
-  fallback: proxy
+    pname(dnsmasq) && l4proto(udp) && dport(53) -> direct(must)
+    # dae presets: the LAN and multicast stay off the proxy
+    dip(224.0.0.0/3, 'ff00::/8') -> direct(must)
+    dip(geoip:private) && !dport(53) -> direct(must)
+    # Google China services and mainland games
+    domain(geosite:google-cn, geosite:category-games@cn) -> direct
+    domain(geosite:apple) -> direct
+    domain(geosite:github) -> proxy
+    domain(geosite:microsoft) -> direct
+    # Mainland China
+    domain(geosite:cn) -> direct
+    dip(geoip:cn) -> direct
+    # 代理节点均为 xtls-rprx-vision，阻断代理侧 UDP 443 让浏览器秒切 TCP
+    l4proto(udp) && dport(443) -> block
+    fallback: proxy
 }
 
 experimental {
@@ -88,15 +88,15 @@ experimental {
 }
 
 group {
-  auto_fallback {
-    filter: !name('direct', 'block')
-    policy: score
-  }
-  proxy {
-    filter: !name('direct', 'block')
-    policy: select
-    final: auto_fallback
-  }
+    auto_fallback {
+        filter: !name('direct', 'block')
+        policy: score
+    }
+    proxy {
+        filter: !name('direct', 'block')
+        policy: select
+        final: auto_fallback
+    }
 }
 
 node {
