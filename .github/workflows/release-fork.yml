@@ -200,27 +200,34 @@ jobs:
       - name: Checkout assembly repository
         uses: actions/checkout@v6
 
-      - name: Free build space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          sudo apt-get clean
-
-      - name: Install build dependencies
+      - name: Free build space and install dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          set -euo pipefail
+          # Free ~25 GB of unused preinstalled SDKs in parallel while apt installs build dependencies.
+          sudo rm -rf /usr/share/dotnet &
+          pid_dotnet=$!
+          sudo rm -rf /usr/local/lib/android &
+          pid_android=$!
+          sudo rm -rf /opt/ghc &
+          pid_ghc=$!
+
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            asciidoc autoconf automake autopoint binutils bison build-essential \
+            autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
             gettext git g++-multilib gcc-multilib gperf help2man intltool \
             libbpf-dev libclang-dev libelf-dev libglib2.0-dev libgmp3-dev \
             libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
             libreadline-dev libssl-dev libtool libyaml-dev lld llvm ninja-build \
             p7zip-full patch pkgconf python3 python3-docutils python3-pip \
-            python3-ply python3-pyelftools qemu-utils re2c rsync scons \
-            squashfs-tools subversion swig texinfo uglifyjs unzip wget xmlto \
+            python3-ply python3-pyelftools re2c rsync \
+            squashfs-tools swig texinfo unzip wget \
             xxd zlib1g-dev zstd
+
+          wait "$pid_dotnet" "$pid_android" "$pid_ghc"
+          sudo apt-get clean
 
       - name: Clone upstream pbs05/ponwrt at pinned commit
         run: |
@@ -255,7 +262,7 @@ jobs:
           test -s ponwrt/files/etc/honk/config.dae
 
       - name: Cache downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ponwrt/dl
           key: ponwrt-dl-airoha-${{ hashFiles('ponwrt/feeds.conf.default', 'ponwrt/configs/an7581.config', 'ponwrt/configs/an7583.config', 'ponwrt/configs/release.config', 'ponwrt/configs/ponwrt-fork.config') }}
@@ -317,7 +324,90 @@ jobs:
           test -L package/feeds/daeuniverse/honk
           test ! -e package/honk
 
+      - name: Cache prebuilt honk-core binary
+        id: honk-bin-cache
+        uses: actions/cache@v6
+        with:
+          path: ponwrt/.honk-cache
+          key: ponwrt-honk-core-aarch64-${{ env.PONWRT_REVISION }}-${{ env.HONK_REVISION }}-${{ env.HONK_FEED_REVISION }}-${{ env.HONK_GIT_TAG }}
+
+      - name: Wire and verify honk-core binary cache
+        id: honk-bin-cache-check
+        working-directory: ponwrt
+        run: |
+          set -euo pipefail
+          patched="$(python3 - feeds/daeuniverse/honk/build.sh <<'PY'
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          text = path.read_text(encoding="utf-8")
+
+          anchor_entry = "# 1. Compiler wrappers\n"
+          anchor_cc = 'exec "${cc}" $(printf \'%s\' "${kept}" | tail -n +2)\n'
+          anchor_out = 'cp "${binary}" "${HONK_SRC}/honk-core"\n'
+
+          if anchor_entry not in text or anchor_out not in text:
+              print("false")
+              raise SystemExit(0)
+
+          entry_hook = (
+              'if [ -n "${HONK_CACHE_BIN:-}" ] && [ -s "${HONK_CACHE_BIN}" ]; then\n'
+              '  if grep -aq "${tag}" "${HONK_CACHE_BIN}" && grep -aq \'index.html\' "${HONK_CACHE_BIN}"; then\n'
+              '    echo "honk: reusing cached honk-core binary from ${HONK_CACHE_BIN}"\n'
+              '    cp "${HONK_CACHE_BIN}" "${HONK_SRC}/honk-core"\n'
+              '    exit 0\n'
+              '  fi\n'
+              '  echo "honk: cached binary ${HONK_CACHE_BIN} failed validation; rebuilding from source" >&2\n'
+              'fi\n\n'
+          )
+          text = text.replace(anchor_entry, entry_hook + anchor_entry, 1)
+
+          if anchor_cc in text:
+              cc_hook = (
+                  'if command -v ccache >/dev/null 2>&1; then\n'
+                  '  exec ccache "${cc}" $(printf \'%s\' "${kept}" | tail -n +2)\n'
+                  'fi\n'
+                  + anchor_cc
+              )
+              text = text.replace(anchor_cc, cc_hook, 1)
+
+          out_hook = (
+              anchor_out
+              + 'if [ -n "${HONK_CACHE_BIN:-}" ]; then\n'
+              + '  mkdir -p "$(dirname "${HONK_CACHE_BIN}")"\n'
+              + '  cp "${binary}" "${HONK_CACHE_BIN}.tmp"\n'
+              + '  mv -f "${HONK_CACHE_BIN}.tmp" "${HONK_CACHE_BIN}"\n'
+              + 'fi\n'
+          )
+          text = text.replace(anchor_out, out_hook, 1)
+          path.write_text(text, encoding="utf-8", newline="\n")
+          print("true")
+          PY
+          )"
+
+          reuse=false
+          bin=".honk-cache/honk-core"
+          if [ "$patched" = "true" ] && [ "${{ steps.honk-bin-cache.outputs.cache-hit }}" = "true" ] && [ -s "$bin" ]; then
+            interp="$(readelf -l "$bin" 2>/dev/null | sed -n 's/.*program interpreter: *\([^]]*\)\].*/\1/p' | head -n1 || true)"
+            unexpected="$(readelf -d "$bin" 2>/dev/null | grep NEEDED | grep -Ev 'libc\.so|libgcc_s\.so|libstdc\+\+\.so' || true)"
+            if grep -aq "$HONK_GIT_TAG" "$bin" \
+              && grep -aq 'index.html' "$bin" \
+              && case "$interp" in /lib/ld-musl-*) true ;; *) false ;; esac \
+              && [ -z "$unexpected" ]; then
+              reuse=true
+              echo "Verified cached honk-core binary ($HONK_GIT_TAG, $interp); skipping Rust toolchain install and Cargo rebuild."
+            else
+              echo "::warning::Cached honk-core binary failed verification; falling back to source build."
+              rm -f "$bin"
+            fi
+          elif [ "$patched" != "true" ]; then
+            echo "::warning::Upstream honk/build.sh layout changed; skipping honk-core binary cache hook."
+          fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+
       - name: Prepare honk Rust and eBPF toolchains
+        if: steps.honk-bin-cache-check.outputs.reuse != 'true'
         working-directory: ponwrt
         run: |
           src="$GITHUB_WORKSPACE/ponwrt/feeds/daeuniverse/honk/src"
@@ -398,7 +488,8 @@ jobs:
         run: make download -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
 
       - name: Cache Cargo registry
-        uses: actions/cache@v4
+        if: steps.honk-bin-cache-check.outputs.reuse != 'true'
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/registry/cache
           key: ponwrt-cargo-${{ runner.os }}-${{ hashFiles('ponwrt/feeds/daeuniverse/honk/src/Cargo.lock') || env.HONK_REVISION }}
@@ -406,7 +497,7 @@ jobs:
             ponwrt-cargo-${{ runner.os }}-
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ponwrt/.ccache
           key: ponwrt-ccache-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-${{ hashFiles('configs/ponwrt-fork.config') }}
@@ -416,7 +507,7 @@ jobs:
 
       - name: Cache host tools and toolchain
         id: toolchain-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ponwrt/staging_dir/host
@@ -458,6 +549,7 @@ jobs:
           CCACHE_COMPILERCHECK: string:${{ env.PONWRT_REVISION }}
           CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
           CCACHE_MAXSIZE: 2G
+          HONK_CACHE_BIN: ${{ github.workspace }}/ponwrt/.honk-cache/honk-core
         run: |
           make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
           if [ -x staging_dir/host/bin/ccache ]; then
@@ -536,7 +628,7 @@ jobs:
             -C bin/targets/airoha "${{ matrix.target }}"
 
       - name: Upload ${{ matrix.target }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ponwrt-${{ matrix.target }}
           path: ponwrt/release/*.tar.zst
@@ -555,7 +647,7 @@ jobs:
 
     steps:
       - name: Download firmware archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: ponwrt-*
           path: release
@@ -600,7 +692,7 @@ jobs:
               "- Targets: `airoha/an7581` and `airoha/an7583`.",
               "- AN7583 defaults to `airoha-xpon` module parameter `xgpon_stock_bwmap=1` (`DBG_BWM_CHK_CTRL=0x00820000`, rollback-capable via `/etc/modules.d/*airoha-xpon*`); AN7581 keeps default `0` and OMCC default remains `0xb0`.",
               "- Built-in `/etc/init.d/airoha-irq-affinity` (`START=24`) balances QDMA0/QDMA1 IRQs with `packet-steering.uc` on both 2-core AN7583 and 4-core AN7581 (auto-yields if upstream already spreads IRQs).",
-              "- Built-in `/etc/sysctl.d/99-ponwrt-perf.conf` and `/etc/init.d/ponwrt-net-tune` (`START=12`) tune NAPI/TCP parameters and automatically tier TCP buffer/backlog ceilings by `MemTotal` (256 MB / 512 MB / 1 GB+).",
+              "- Built-in `/etc/sysctl.d/99-ponwrt-perf.conf` and `/etc/init.d/ponwrt-net-tune` (`START=12`) tune NAPI/TCP parameters and automatically tier TCP/socket buffer (`tcp_rmem`/`tcp_wmem`, `rmem_max`/`wmem_max`) and backlog ceilings by `MemTotal` (256 MB / 512 MB / 1 GB+).",
               "- Full resolved metadata is embedded in `source-versions.json` inside each target archive.",
               "",
           ]

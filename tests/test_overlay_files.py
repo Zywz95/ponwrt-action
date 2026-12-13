@@ -102,6 +102,8 @@ class OverlayFilesTests(unittest.TestCase):
         # RAM-dependent ceilings belong in ponwrt-net-tune, not hardcoded here.
         self.assertNotIn("net.ipv4.tcp_rmem", kv)
         self.assertNotIn("net.ipv4.tcp_wmem", kv)
+        self.assertNotIn("net.core.rmem_max", kv)
+        self.assertNotIn("net.core.wmem_max", kv)
         self.assertNotIn("net.core.netdev_max_backlog", kv)
 
     def test_ram_tiered_net_tune_script(self) -> None:
@@ -116,6 +118,10 @@ class OverlayFilesTests(unittest.TestCase):
         self.assertIn("4194304", text)
         self.assertIn("8388608", text)
         self.assertIn("12582912", text)
+        self.assertIn("1048576", text)
+        self.assertIn("2097152", text)
+        self.assertIn("net.core.rmem_max=$sock_max", text)
+        self.assertIn("net.core.wmem_max=$sock_max", text)
         self.assertNotIn("scaling_governor", text)
 
 

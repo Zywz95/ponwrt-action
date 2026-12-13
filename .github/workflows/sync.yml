@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Poll pbs05/ponwrt and pbs05/openwrt-pon-drivers
+      - name: Poll upstream ponwrt, pon-drivers, honk, and Vantage
         uses: actions/github-script@v8
         with:
           script: |
@@ -30,9 +30,39 @@ jobs:
             const { data: repoMeta } = await github.rest.repos.get({ owner, repo });
             const branch = repoMeta.default_branch;
 
-            const [{ data: ponwrtBranch }, { data: ponDriversBranch }] = await Promise.all([
+            async function resolveTagCommit(repoOwner, repoName, tagName) {
+              const { data: ref } = await github.rest.git.getRef({
+                owner: repoOwner, repo: repoName, ref: `tags/${tagName}`
+              });
+              let object = ref.object;
+              while (object.type === 'tag') {
+                const { data: tagObj } = await github.rest.git.getTag({
+                  owner: repoOwner, repo: repoName, tag_sha: object.sha
+                });
+                object = tagObj.object;
+              }
+              if (object.type !== 'commit') {
+                throw new Error(`Release tag ${tagName} in ${repoOwner}/${repoName} is not a commit`);
+              }
+              return { tag: tagName, revision: object.sha };
+            }
+
+            async function latestRelease(repoOwner, repoName) {
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                owner: repoOwner, repo: repoName, per_page: 100
+              });
+              const release = releases
+                .filter((item) => !item.draft && /^v?\d+\.\d+\.\d+/.test(item.tag_name))
+                .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
+              if (!release) throw new Error(`No versioned release for ${repoOwner}/${repoName}`);
+              return resolveTagCommit(repoOwner, repoName, release.tag_name);
+            }
+
+            const [{ data: ponwrtBranch }, { data: ponDriversBranch }, honkRel, vantageRel] = await Promise.all([
               github.rest.repos.getBranch({ owner: 'pbs05', repo: 'ponwrt', branch: 'master' }),
-              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'main' })
+              github.rest.repos.getBranch({ owner: 'pbs05', repo: 'openwrt-pon-drivers', branch: 'main' }),
+              latestRelease('daeuniverse', 'honk'),
+              latestRelease('anothaDev', 'luci-theme-vantage')
             ]);
             const ponwrtSha = ponwrtBranch.commit.sha;
             const ponDriversSha = ponDriversBranch.commit.sha;
@@ -51,19 +81,25 @@ jobs:
 
             const prevPonwrtSha = currentState.ponwrt && currentState.ponwrt.revision;
             const prevDriversSha = currentState.pon_drivers && currentState.pon_drivers.revision;
+            const prevHonkRev = currentState.honk && currentState.honk.revision;
+            const prevVantageRev = currentState.vantage && currentState.vantage.revision;
 
             const ponwrtChanged = prevPonwrtSha !== ponwrtSha;
             const driversChanged = prevDriversSha !== ponDriversSha;
+            const honkChanged = prevHonkRev !== honkRel.revision;
+            const vantageChanged = prevVantageRev !== vantageRel.revision;
 
-            if (!ponwrtChanged && !driversChanged) {
+            if (!ponwrtChanged && !driversChanged && !honkChanged && !vantageChanged) {
               core.info(
-                `Everything unchanged (ponwrt=${ponwrtSha}, pon_drivers=${ponDriversSha})`
+                `Everything unchanged (ponwrt=${ponwrtSha}, pon_drivers=${ponDriversSha}, honk=${honkRel.tag}, vantage=${vantageRel.tag})`
               );
               await core.summary
                 .addHeading('Upstream unchanged: no new build')
                 .addRaw(
                   `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
-                  `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n`
+                  `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
+                  `- \`daeuniverse/honk\`: \`${honkRel.tag}\` (\`${honkRel.revision}\`)\n` +
+                  `- \`anothaDev/luci-theme-vantage\`: \`${vantageRel.tag}\` (\`${vantageRel.revision}\`)\n`
                 )
                 .write();
               return;
@@ -72,12 +108,16 @@ jobs:
             const nextState = {
               ponwrt: { branch: 'master', revision: ponwrtSha },
               pon_drivers: { branch: 'main', revision: ponDriversSha },
+              honk: { tag: honkRel.tag, revision: honkRel.revision },
+              vantage: { tag: vantageRel.tag, revision: vantageRel.revision },
               updated_at: new Date().toISOString()
             };
 
             const changes = [];
             if (ponwrtChanged) changes.push(`ponwrt ${ponwrtSha.slice(0, 8)}`);
             if (driversChanged) changes.push(`pon-drivers ${ponDriversSha.slice(0, 8)}`);
+            if (honkChanged) changes.push(`honk ${honkRel.tag}`);
+            if (vantageChanged) changes.push(`vantage ${vantageRel.tag}`);
             const commitMsg = `sync: update ${changes.join(', ')}`;
 
             const updateParams = {
@@ -115,16 +155,24 @@ jobs:
               }
             }
 
+            function sanitizeTagPart(value) {
+              return value.replace(/[^A-Za-z0-9._-]/g, '-');
+            }
+
             let tag;
             if (ponwrtChanged) {
               tag = `ponwrt-${ponwrtSha.slice(0, 8)}`;
-            } else {
+            } else if (driversChanged) {
               tag = `ponwrt-${ponwrtSha.slice(0, 8)}-drv-${ponDriversSha.slice(0, 8)}`;
+            } else if (honkChanged) {
+              tag = `ponwrt-${ponwrtSha.slice(0, 8)}-honk-${sanitizeTagPart(honkRel.tag)}`;
+            } else {
+              tag = `ponwrt-${ponwrtSha.slice(0, 8)}-vantage-${sanitizeTagPart(vantageRel.tag)}`;
             }
 
             if (await tagExists(tag) || await releaseExists(tag)) {
               const drvSuffix = `-drv-${ponDriversSha.slice(0, 8)}`;
-              if (!tag.includes(drvSuffix)) {
+              if (!tag.includes(drvSuffix) && (ponwrtChanged || driversChanged)) {
                 tag = `${tag}${drvSuffix}`;
               }
               if (await tagExists(tag) || await releaseExists(tag)) {
@@ -163,7 +211,8 @@ jobs:
                 tag,
                 prerelease: 'false',
                 ponwrt_ref: ponwrtSha,
-                pon_drivers_ref: ponDriversSha
+                pon_drivers_ref: ponDriversSha,
+                honk_tag: honkRel.tag
               }
             });
             core.info(`Dispatched ${workflowId} on ${branch} for ${tag} (${builtSha})`);
@@ -173,6 +222,8 @@ jobs:
                 `- Changes: ${changes.join(', ')}\n` +
                 `- \`pbs05/ponwrt\`: \`${ponwrtSha}\`\n` +
                 `- \`pbs05/openwrt-pon-drivers\`: \`${ponDriversSha}\`\n` +
+                `- \`daeuniverse/honk\`: \`${honkRel.tag}\` (\`${honkRel.revision}\`)\n` +
+                `- \`anothaDev/luci-theme-vantage\`: \`${vantageRel.tag}\` (\`${vantageRel.revision}\`)\n` +
                 `- Assembly commit: \`${builtSha}\`\n` +
                 `- Release tag: \`${tag}\`\n\n`
               )
