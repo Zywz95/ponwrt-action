@@ -258,9 +258,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ponwrt/dl
-          key: ponwrt-dl-${{ matrix.target }}-${{ hashFiles('ponwrt/feeds.conf.default', format('ponwrt/configs/{0}.config', matrix.target), 'ponwrt/configs/release.config', 'ponwrt/configs/ponwrt-fork.config') }}
+          key: ponwrt-dl-airoha-${{ hashFiles('ponwrt/feeds.conf.default', 'ponwrt/configs/an7581.config', 'ponwrt/configs/an7583.config', 'ponwrt/configs/release.config', 'ponwrt/configs/ponwrt-fork.config') }}
           restore-keys: |
-            ponwrt-dl-${{ matrix.target }}-
+            ponwrt-dl-airoha-
             ponwrt-dl-
 
       - name: Pin openwrt-pon-drivers feed revision
@@ -386,6 +386,13 @@ jobs:
           fi
           ! grep -q '^CONFIG_KERNEL_DEBUG_INFO_REDUCED=y$' .config
 
+      - name: Check ccache options early
+        working-directory: ponwrt
+        run: |
+          set -euo pipefail
+          grep -q '^CONFIG_DEVEL=y$' .config
+          grep -q '^CONFIG_CCACHE=y$' .config
+
       - name: Download sources
         working-directory: ponwrt
         run: make download -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
@@ -407,9 +414,55 @@ jobs:
             ponwrt-ccache-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-
             ponwrt-ccache-${{ matrix.target }}-
 
+      - name: Cache host tools and toolchain
+        id: toolchain-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ponwrt/staging_dir/host
+            ponwrt/staging_dir/toolchain-*
+          key: ponwrt-toolchain-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-${{ hashFiles(format('ponwrt/configs/{0}.config', matrix.target), 'ponwrt/configs/release.config', 'configs/ponwrt-fork.config') }}
+
+      - name: Restore host tools and toolchain timestamps
+        if: steps.toolchain-cache.outputs.cache-hit == 'true'
+        working-directory: ponwrt
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          host_stamps=(staging_dir/host/stamp/.tools_compile_*)
+          tc_stamps=(staging_dir/toolchain-*/stamp/.toolchain_compile)
+          gcc_stamps=(staging_dir/toolchain-*/stamp/.gcc_final_installed)
+          if [ "${#host_stamps[@]}" -gt 0 ] && [ "${#tc_stamps[@]}" -gt 0 ] && [ "${#gcc_stamps[@]}" -gt 0 ]; then
+            touch staging_dir/host/.prepared staging_dir/toolchain-*/info.mk "${gcc_stamps[@]}"
+            sleep 1
+            touch "${host_stamps[@]}" "${tc_stamps[@]}"
+            mkdir -p bin build_dir/host/stamp
+            target_dir_name="$(make --no-print-directory OPENWRT_BUILD=1 TOPDIR="$PWD" INCLUDE_DIR="$PWD/include" -f rules.mk --eval='__print_target_dir: ; @printf "%s\n" "$(TARGET_DIR_NAME)"' __print_target_dir)"
+            if [ -n "$target_dir_name" ]; then
+              mkdir -p "staging_dir/${target_dir_name}/bin" \
+                       "staging_dir/${target_dir_name}/lib" \
+                       "staging_dir/${target_dir_name}/stamp" \
+                       "staging_dir/${target_dir_name}/usr/include" \
+                       "staging_dir/${target_dir_name}/usr/lib" \
+                       "build_dir/${target_dir_name}/stamp"
+              touch "staging_dir/${target_dir_name}/.prepared"
+            fi
+            echo "Restored cached host tools and toolchain (${target_dir_name}); compile stamps refreshed."
+          else
+            echo "::warning::Cached toolchain archive is missing expected compile stamps; rebuilding tools and toolchain."
+          fi
+
       - name: Build ${{ matrix.target }}
         working-directory: ponwrt
-        run: make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
+        env:
+          CCACHE_COMPILERCHECK: string:${{ env.PONWRT_REVISION }}
+          CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+          CCACHE_MAXSIZE: 2G
+        run: |
+          make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
+          if [ -x staging_dir/host/bin/ccache ]; then
+            CCACHE_DIR="$PWD/.ccache" staging_dir/host/bin/ccache -s
+          fi
 
       - name: Verify theme package
         working-directory: ponwrt
