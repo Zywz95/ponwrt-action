@@ -30,9 +30,10 @@ class OverlayFilesTests(unittest.TestCase):
                 f"Line {lineno} has non-4-space indentation ({lead} spaces): {line!r}",
             )
 
-        # Public repo template must not leak private LAN IPs or proxy node URLs.
+        # Public repo template must not leak private LAN IPs, subscriptions, or proxy node URLs.
         self.assertNotRegex(text, r"\b192\.168\.\d+\.\d+\b")
         self.assertNotRegex(text, r"(?:vless|vmess|trojan|ss|hysteria2?)://")
+        self.assertNotRegex(text, r"(?m)^subscription\s*\{")
         self.assertRegex(text, r"(?ms)^node \{\n\}$")
 
         # Verify DNS upstream declarations cover every upstream referenced in routing.
