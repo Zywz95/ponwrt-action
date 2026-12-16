@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import re
 import unittest
 from pathlib import Path
 
@@ -11,47 +10,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class OverlayFilesTests(unittest.TestCase):
-    def test_honk_config_template_format_and_hygiene(self) -> None:
-        path = REPO_ROOT / "files" / "etc" / "honk" / "config.dae"
-        raw = path.read_bytes()
-        self.assertNotIn(b"\r", raw, "config.dae must use LF line endings")
-        self.assertTrue(raw.endswith(b"\n"), "config.dae must end with a trailing newline")
-
-        text = raw.decode("utf-8")
-
-        # Verify 4-space indentation consistency (no 2-space indented lines).
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            if not line.strip():
-                continue
-            lead = len(line) - len(line.lstrip(" "))
-            self.assertEqual(
-                lead % 4,
-                0,
-                f"Line {lineno} has non-4-space indentation ({lead} spaces): {line!r}",
-            )
-
-        # Public repo template must not leak private LAN IPs, subscriptions, or proxy node URLs.
-        self.assertNotRegex(text, r"\b192\.168\.\d+\.\d+\b")
-        self.assertNotRegex(text, r"(?:vless|vmess|trojan|ss|hysteria2?)://")
-        self.assertNotRegex(text, r"(?m)^subscription\s*\{")
-        self.assertRegex(text, r"(?ms)^node \{\n\}$")
-
-        # Verify DNS upstream declarations cover every upstream referenced in routing.
-        upstream_block = re.search(r"(?ms)^    upstream \{(.*?)^    \}", text)
-        self.assertIsNotNone(upstream_block)
-        declared = set(
-            re.findall(r"^\s+([A-Za-z0-9_]+):", upstream_block.group(1), re.MULTILINE)
-        )
-        self.assertTrue({"ali_dns", "google_dns", "cf_dns", "router_dns"}.issubset(declared))
-
-        req_block = re.search(r"(?ms)^        request \{(.*?)^        \}", text)
-        self.assertIsNotNone(req_block)
-        for target in re.findall(r"->\s*([A-Za-z0-9_]+)", req_block.group(1)):
-            if target != "reject":
-                self.assertIn(target, declared)
-        fb = re.search(r"^\s+fallback:\s*([A-Za-z0-9_]+)", req_block.group(1), re.MULTILINE)
-        self.assertIsNotNone(fb)
-        self.assertIn(fb.group(1), declared)
+    def test_honk_uses_package_defaults(self) -> None:
+        self.assertFalse((REPO_ROOT / "files" / "etc" / "honk" / "config.dae").exists())
 
     def test_airoha_irq_affinity_dynamic_and_upstream_safe(self) -> None:
         path = REPO_ROOT / "files" / "etc" / "init.d" / "airoha-irq-affinity"

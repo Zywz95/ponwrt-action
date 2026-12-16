@@ -28,7 +28,7 @@
 
 - **自动同步与发版**：每 6 小时（`:30`）轮询 `ponwrt`、`openwrt-pon-drivers`、`honk` 与 `luci-theme-vantage`，有更新时自动触发双目标编译并在成功后打 Tag 发布 Release；支持手动指定 `ponwrt_ref`、`pon_drivers_ref`、`honk_tag`。
 - **多层构建缓存**：共享 `dl` 下载缓存与 `honk-core` 预编译二进制缓存，配合 `CONFIG_DEVEL=y` + `CONFIG_CCACHE=y` 与工具链（`staging_dir/host` + `staging_dir/toolchain-*`）缓存加速重复 CI 构建。
-- **honk + 内核 BTF**：源码构建最新 `daeuniverse/honk`（含嵌入式 doona UI）及 `luci-app-honk` 中文包，开启 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 与 `vmlinux-btf-builtin`，预置不含节点的 `/etc/honk/config.dae` 规则模板（含 `60s` 节点健康检查与 Google/Cloudflare 双海外 DoH）。
+- **honk + 内核 BTF**：源码构建最新 `daeuniverse/honk`（含嵌入式 doona UI）及 `luci-app-honk` 中文包，开启 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` 与 `vmlinux-btf-builtin`。`/etc/honk/config.dae` 由 honk 软件包提供。全新安装时服务默认关闭，启用后默认直连。使用代理需自行配置节点、代理组和分流规则。保留配置升级时可能沿用旧规则。
 - **Vantage 主题**：集成最新 `anothaDev/luci-theme-vantage` 并移除 `luci-theme-argon`。
 - **网络默认项与安全基线**：首次启动关闭流卸载（兼容 `honk` eBPF）与全局 Full-Cone NAT，关闭 `dnsmasq` DNS 重定向并排除 `wan`/`wan_6` 监听、设置 `min_cache_ttl=60`，禁用 `upnpd` 允许私有 WAN IPv4；预置 `daeuniverse` / `vantage` 用户态 `apk` 源，构建期动态拉取并校验签名公钥。
 - **Airoha QDMA 多核中断均衡与自适应网络栈调优**：内置 `/etc/init.d/airoha-irq-affinity`（`START=24`，早于 `packet_steering` 运行），与 OpenWrt `packet-steering.uc` 自动联动，兼容双核 `an7583` 与四核 `an7581` 且在上游原生支持多核均衡时自动退让；配套 `/etc/sysctl.d/99-ponwrt-perf.conf` 与 `/etc/init.d/ponwrt-net-tune`（`START=12`）按 `MemTotal` 自动分档（256M / 512M / 1G+）优化长连接代理与高速宽带 TCP/NAPI 参数。
@@ -71,7 +71,6 @@
 | `.github/workflows/ci.yml` | 推送/PR 静态检查（单测、语法、LF 换行） |
 | `configs/ponwrt-fork.config` | 双目标通用配置片段 |
 | `configs/state.json` | 追踪 `ponwrt`、`pon_drivers`、`honk` 与 `vantage` 当前锁定版本 |
-| `files/etc/honk/config.dae` | 预置 `honk` 全局/DNS/分流规则模板（不含节点，权限 `0600`） |
 | `files/etc/apk/repositories.d/customfeeds.list` | `daeuniverse` 与 `vantage` 用户态 `apk` 软件源 |
 | `files/etc/init.d/airoha-irq-affinity` | Airoha QDMA0/QDMA1 多核 IRQ 均衡服务（`0755`，`START=24`） |
 | `files/etc/init.d/ponwrt-net-tune` | 按 `MemTotal` 自动分档设置 TCP/socket 缓冲区（`tcp_rmem`/`tcp_wmem`、`rmem_max`/`wmem_max`）与 backlog 上限（`0755`，`START=12`） |

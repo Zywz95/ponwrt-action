@@ -250,7 +250,6 @@ jobs:
             https://anothadev.github.io/luci-theme-vantage/vantage-signing.pem
           chmod 0644 ponwrt/files/etc/apk/keys/daeuniverse.pem ponwrt/files/etc/apk/keys/vantage-signing.pem
           chmod 0644 ponwrt/files/etc/sysctl.d/99-ponwrt-perf.conf
-          chmod 0600 ponwrt/files/etc/honk/config.dae
           chmod 0755 ponwrt/files/etc/uci-defaults/99-network-defaults ponwrt/files/etc/init.d/airoha-irq-affinity ponwrt/files/etc/init.d/ponwrt-net-tune
           openssl pkey -pubin -in ponwrt/files/etc/apk/keys/daeuniverse.pem -noout
           openssl pkey -pubin -in ponwrt/files/etc/apk/keys/vantage-signing.pem -noout
@@ -259,7 +258,6 @@ jobs:
           test -x ponwrt/files/etc/init.d/airoha-irq-affinity
           test -x ponwrt/files/etc/init.d/ponwrt-net-tune
           test -s ponwrt/files/etc/sysctl.d/99-ponwrt-perf.conf
-          test -s ponwrt/files/etc/honk/config.dae
 
       - name: Cache downloads
         uses: actions/cache@v6
@@ -690,6 +688,7 @@ jobs:
               "",
               "### Build Notes",
               "- Targets: `airoha/an7581` and `airoha/an7583`.",
+              "- honk uses the upstream package configuration. On fresh installs, traffic goes directly until you configure proxy groups and routing rules. Upgrades may retain your previous configuration.",
               "- AN7583 defaults to `airoha-xpon` module parameter `xgpon_stock_bwmap=1` (`DBG_BWM_CHK_CTRL=0x00820000`, rollback-capable via `/etc/modules.d/*airoha-xpon*`); AN7581 keeps default `0` and OMCC default remains `0xb0`.",
               "- Built-in `/etc/init.d/airoha-irq-affinity` (`START=24`) balances QDMA0/QDMA1 IRQs with `packet-steering.uc` on both 2-core AN7583 and 4-core AN7581 (auto-yields if upstream already spreads IRQs).",
               "- Built-in `/etc/sysctl.d/99-ponwrt-perf.conf` and `/etc/init.d/ponwrt-net-tune` (`START=12`) tune NAPI/TCP parameters and automatically tier TCP/socket buffer (`tcp_rmem`/`tcp_wmem`, `rmem_max`/`wmem_max`) and backlog ceilings by `MemTotal` (256 MB / 512 MB / 1 GB+).",
