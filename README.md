@@ -34,6 +34,28 @@
 - **Airoha QDMA 多核中断均衡与自适应网络栈调优**：内置 `/etc/init.d/airoha-irq-affinity`（`START=24`，早于 `packet_steering` 运行），与 OpenWrt `packet-steering.uc` 自动联动，兼容双核 `an7583` 与四核 `an7581` 且在上游原生支持多核均衡时自动退让；配套 `/etc/sysctl.d/99-ponwrt-perf.conf` 与 `/etc/init.d/ponwrt-net-tune`（`START=12`）按 `MemTotal` 自动分档（256M / 512M / 1G+）优化长连接代理与高速宽带 TCP/NAPI 参数。
 - **驱动与 LuCI 补丁**：幂等修复 `luci-app-upnp` nftables 计数正则，并为 `airoha-xpon` 添加 AN7583 XG-PON BWmap 兼容参数。
 
+## 构建时同步 ImmortalWrt 基础包
+
+手动测试时勾选 `build_only`，并在 `tag` 中填写未使用的测试名称。工作流会编译、校验并上传两个目标的 Actions 产物，跳过创建 Git 标签和 Release。
+
+每次 **Release PonWrt Fork** 开始时解析一次 `immortalwrt/immortalwrt` 的 `master` 提交，AN7581 和 AN7583 共用同一个 SHA。自动构建和手动构建都默认开启。ImmortalWrt 单独更新不会触发发版。
+
+| 手动发版输入 `immortalwrt_ref` | 行为 |
+| --- | --- |
+| 留空或 `master` | 取本次构建开始时的最新主线 |
+| 分支、标签或完整提交 SHA | 从指定提交同步，复现时建议填上次的 SHA |
+| `ponwrt` | 关闭此次同步，沿用 PonWrt 的基础包 |
+
+[`scripts/sync-base.py`](scripts/sync-base.py) 在安装 feeds 前按黑名单同步 `package/` 下的用户态软件包。脚本通过最外层 `Makefile` 识别包目录，按 Git 共同祖先比较两边的改动。新增的普通包和依赖自动纳入，补丁、配置和源码随包一起更新。上游删除且 PonWrt 未修改的包也会从构建目录移除。最终编入固件的包仍由目标配置和 `make defconfig` 决定。
+
+保护规则集中在脚本的 `DENYLIST`、`HARDWARE`、`KERNEL_RULES` 和 `BRIDGE` 中。
+
+- 保留 PonWrt 的内核、工具链、Airoha 和 PON 组件、硬件固件、引导、刷机及无线栈相关包。PON 驱动仍由 `pon_drivers_ref` 控制。脚本还会检查各版本的 Makefile 和 `.mk` 文件，排除在普通目录中构建内核模块的包，如 `fullconenat-nft`。
+- `base-files` 仅同步新版 procd 所需的 `lib/functions.sh`。旧版登录脚本仍使用 `/etc/profile.d` 时，BusyBox 保留原安装路径。
+- 若 PonWrt 定制了 `netifd` 或 `firewall4`，同时保留两者以保护桥接卸载补丁。其他可同步包若两边都有不同改动，构建会停止并列出冲突路径。
+
+启用同步时，构建会核对最终 `.manifest` 中的关键包版本、ubus 和 libubox 的 ABI 及 PON 组件。`CHECKS` 仅指定核验项目。通过后，压缩包内的 `userspace.json` 记录共同祖先、更新、移除和保留的路径、BusyBox 兼容处理及校验版本。`source-versions.json` 记录本次上游提交。在线快照会继续滚动更新，受保护的软件包可能仍显示可升级。
+
 ## AN7583 `xgpon_stock_bwmap` 补丁
 
 构建期由 `scripts/patch-airoha-xpon.py` 幂等注入 `xgpon_stock_bwmap` 模块参数与 debugfs 字段（若上游合入官方修复会自动跳过）：

@@ -13,8 +13,17 @@ on:
         required: true
         default: false
         type: boolean
+      build_only:
+        description: Compile and verify both targets without creating a tag or release
+        default: false
+        type: boolean
       ponwrt_ref:
         description: Upstream pbs05/ponwrt branch, tag, or commit SHA
+        required: false
+        default: master
+        type: string
+      immortalwrt_ref:
+        description: 'ImmortalWrt userspace branch, tag or SHA (ponwrt = disable sync)'
         required: false
         default: master
         type: string
@@ -50,6 +59,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           PONWRT_REF: ${{ inputs.ponwrt_ref }}
+          IMMORTALWRT_REF: ${{ inputs.immortalwrt_ref }}
           PON_DRIVERS_REF: ${{ inputs.pon_drivers_ref }}
           HONK_TAG: ${{ inputs.honk_tag }}
         with:
@@ -139,11 +149,13 @@ jobs:
             }
 
             const ponwrtRef = (process.env.PONWRT_REF || '').trim() || 'master';
+            const baseRef = (process.env.IMMORTALWRT_REF || '').trim() || 'master';
             const ponDriversRef = (process.env.PON_DRIVERS_REF || '').trim() || 'main';
             const explicitHonkTag = (process.env.HONK_TAG || '').trim();
 
-            const [ponwrt, ponDrivers, honk, vantage, feed] = await Promise.all([
+            const [ponwrt, immortalwrt, ponDrivers, honk, vantage, feed] = await Promise.all([
               resolveCommit('pbs05', 'ponwrt', ponwrtRef),
+              baseRef === 'ponwrt' ? null : resolveCommit('immortalwrt', 'immortalwrt', baseRef),
               resolveCommit('pbs05', 'openwrt-pon-drivers', ponDriversRef),
               resolveHonk(explicitHonkTag),
               latest('anothaDev', 'luci-theme-vantage'),
@@ -158,6 +170,7 @@ jobs:
             const pins = {
               resolved_at: new Date().toISOString(),
               ponwrt,
+              immortalwrt,
               pon_drivers: ponDrivers,
               honk,
               vantage,
@@ -168,6 +181,7 @@ jobs:
             await core.summary.addHeading('Source versions for this build').addTable([
               ['Source', 'Ref / Version', 'Commit'],
               ['pbs05/ponwrt', ponwrt.ref, ponwrt.revision],
+              ['ImmortalWrt userspace', baseRef, immortalwrt?.revision ?? 'disabled'],
               ['pbs05/openwrt-pon-drivers', ponDrivers.ref, ponDrivers.revision],
               ['honk', honk.tag, honk.revision],
               ['Vantage', vantage.tag, vantage.revision],
@@ -180,6 +194,7 @@ jobs:
     needs: versions
     env:
       PONWRT_REVISION: ${{ fromJSON(needs.versions.outputs.pins).ponwrt.revision }}
+      IMMORTALWRT_REVISION: ${{ fromJSON(needs.versions.outputs.pins).immortalwrt.revision || '' }}
       PON_DRIVERS_REVISION: ${{ fromJSON(needs.versions.outputs.pins).pon_drivers.revision }}
       HONK_GIT_TAG: ${{ fromJSON(needs.versions.outputs.pins).honk.tag }}
       HONK_VERSION: ${{ fromJSON(needs.versions.outputs.pins).honk.version }}
@@ -239,6 +254,17 @@ jobs:
           git -C ponwrt checkout --detach FETCH_HEAD
           test "$(git -C ponwrt rev-parse HEAD)" = "$PONWRT_REVISION"
 
+      - name: Sync ImmortalWrt userspace with PonWrt exclusions
+        id: userspace
+        if: env.IMMORTALWRT_REVISION != ''
+        working-directory: ponwrt
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/immortalwrt/immortalwrt.git "$IMMORTALWRT_REVISION"
+          test "$(git rev-parse FETCH_HEAD)" = "$IMMORTALWRT_REVISION"
+          python3 "$GITHUB_WORKSPACE/scripts/sync-base.py" sync "$IMMORTALWRT_REVISION"
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
+
       - name: Overlay assembly files and config
         run: |
           set -euo pipefail
@@ -263,7 +289,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ponwrt/dl
-          key: ponwrt-dl-airoha-${{ hashFiles('ponwrt/feeds.conf.default', 'ponwrt/configs/an7581.config', 'ponwrt/configs/an7583.config', 'ponwrt/configs/release.config', 'ponwrt/configs/ponwrt-fork.config') }}
+          key: ponwrt-dl-airoha-${{ steps.userspace.outputs.tree || 'stock' }}-${{ hashFiles('ponwrt/feeds.conf.default', 'ponwrt/configs/an7581.config', 'ponwrt/configs/an7583.config', 'ponwrt/configs/release.config', 'ponwrt/configs/ponwrt-fork.config') }}
           restore-keys: |
             ponwrt-dl-airoha-
             ponwrt-dl-
@@ -510,7 +536,7 @@ jobs:
           path: |
             ponwrt/staging_dir/host
             ponwrt/staging_dir/toolchain-*
-          key: ponwrt-toolchain-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-${{ hashFiles(format('ponwrt/configs/{0}.config', matrix.target), 'ponwrt/configs/release.config', 'configs/ponwrt-fork.config') }}
+          key: ponwrt-toolchain-${{ matrix.target }}-${{ env.PONWRT_REVISION }}-${{ steps.userspace.outputs.tree || 'stock' }}-${{ hashFiles(format('ponwrt/configs/{0}.config', matrix.target), 'ponwrt/configs/release.config', 'configs/ponwrt-fork.config') }}
 
       - name: Restore host tools and toolchain timestamps
         if: steps.toolchain-cache.outputs.cache-hit == 'true'
@@ -549,10 +575,18 @@ jobs:
           CCACHE_MAXSIZE: 2G
           HONK_CACHE_BIN: ${{ github.workspace }}/ponwrt/.honk-cache/honk-core
         run: |
-          make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
+          if ! make -j"$(nproc)" HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"; then
+            echo "::warning::Parallel build failed. Retrying serially with verbose diagnostics."
+            make -j1 V=s HONK_VERSION="${HONK_VERSION:-}" HONK_GIT_TAG="${HONK_GIT_TAG:-}"
+          fi
           if [ -x staging_dir/host/bin/ccache ]; then
             CCACHE_DIR="$PWD/.ccache" staging_dir/host/bin/ccache -s
           fi
+
+      - name: Verify synced versions and PON packages
+        if: env.IMMORTALWRT_REVISION != ''
+        working-directory: ponwrt
+        run: python3 "$GITHUB_WORKSPACE/scripts/sync-base.py" verify "bin/targets/airoha/${{ matrix.target }}"
 
       - name: Verify theme package
         working-directory: ponwrt
@@ -635,6 +669,7 @@ jobs:
 
   release:
     name: Create release
+    if: ${{ !inputs.build_only }}
     needs:
       - versions
       - build
@@ -674,12 +709,16 @@ jobs:
           def link(repo_slug, rev):
               return f"[`{rev[:12]}`](https://github.com/{repo_slug}/commit/{rev})"
 
+          base = pins['immortalwrt']
+          base_link = link('immortalwrt/immortalwrt', base['revision']) if base else 'Disabled'
           lines = [
               f"## PonWrt `{tag}`",
               "",
               "| Component | Ref / Version | Commit |",
               "| --- | --- | --- |",
               f"| `pbs05/ponwrt` | `{pins['ponwrt']['ref']}` | {link('pbs05/ponwrt', pins['ponwrt']['revision'])} |",
+              f"| ImmortalWrt userspace | PonWrt exclusions applied | {base_link} |" if base else
+              "| ImmortalWrt userspace | PonWrt defaults | Disabled |",
               f"| `pbs05/openwrt-pon-drivers` | `{pins['pon_drivers']['ref']}` | {link('pbs05/openwrt-pon-drivers', pins['pon_drivers']['revision'])} |",
               f"| `daeuniverse/honk` | `{pins['honk']['tag']}` (`{pins['honk']['version']}`) | {link('daeuniverse/honk', pins['honk']['revision'])} |",
               f"| `anothaDev/luci-theme-vantage` | `{pins['vantage']['tag']}` | {link('anothaDev/luci-theme-vantage', pins['vantage']['revision'])} |",
