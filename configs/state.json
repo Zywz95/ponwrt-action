@@ -1,7 +1,7 @@
 {
   "ponwrt": {
     "branch": "master",
-    "revision": "d7e801c2e00ff07f141c836a46bd71fe1cbb3fdb"
+    "revision": "22ef18f93797d21144bf9d47aac69e314372ee30"
   },
   "pon_drivers": {
     "branch": "main",
@@ -15,5 +15,5 @@
     "tag": "v1.4.0",
     "revision": "396fd5f48be7edf091b616e8d5be644e7a62d029"
   },
-  "updated_at": "2026-12-19T12:39:51.161Z"
+  "updated_at": "2026-12-19T21:36:32.692Z"
 }
