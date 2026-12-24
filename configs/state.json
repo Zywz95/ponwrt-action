@@ -8,12 +8,12 @@
     "revision": "bea1486fc63c4ad4c381fb179848b64b1a64e04b"
   },
   "honk": {
-    "tag": "v0.1.0-beta.7",
-    "revision": "f7415d0ac505e330cf22bda562719d396e6b9a26"
+    "tag": "v0.1.0-beta.8",
+    "revision": "a0d602b353ab565babcc724d18dbaa9d49783c53"
   },
   "vantage": {
     "tag": "v1.4.1",
     "revision": "94995f023d6551c921c34f977f588779fd4d7dde"
   },
-  "updated_at": "2026-12-22T14:29:31.566Z"
+  "updated_at": "2026-12-24T06:35:48.127Z"
 }
