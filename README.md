@@ -1,5 +1,10 @@
 # PonWrt Actions Assembly
 
+> [!IMPORTANT]
+> **本项目已关闭，停止维护。**
+>
+> [PonWrt 上游 `master` 分支](https://github.com/pbs05/ponwrt/tree/master)已修复本项目所针对的绝大部分问题，因此本仓库不再同步上游、构建或发布新固件。后续更新请关注上游项目。以下文档和历史版本仅供参考。
+
 精简的 GitHub Actions 固件组装仓库（不含 OpenWrt 源码树）。构建时按锁定提交拉取上游 [`pbs05/ponwrt`](https://github.com/pbs05/ponwrt) 与 [`pbs05/openwrt-pon-drivers`](https://github.com/pbs05/openwrt-pon-drivers)，叠加自定义配置、覆盖层文件与幂等补丁，自动编译并发布 `airoha/an7581` 与 `airoha/an7583` 固件。
 
 ## 可用机型
